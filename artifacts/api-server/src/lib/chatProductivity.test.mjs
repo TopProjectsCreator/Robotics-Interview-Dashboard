@@ -20,10 +20,11 @@ registerHooks({
   },
 });
 
-function createHarness(t, scoredMessages = []) {
+function createHarness(t, scoredMessages = [], channels = []) {
   const calls = {
     provider: 0,
     snapshots: 0,
+    savedSnapshots: [],
     messageQueries: 0,
     contextQueries: 0,
     modelSettings: 0,
@@ -56,7 +57,7 @@ function createHarness(t, scoredMessages = []) {
   const query = (table) => {
     let condition;
     const result = () => {
-      if (table === tables.channels) return [];
+      if (table === tables.channels) return channels;
       if (table === tables.messages) {
         calls.messageQueries += 1;
         if (hasContextCondition(condition)) {
@@ -91,8 +92,11 @@ function createHarness(t, scoredMessages = []) {
       },
     }),
     insert: (table) => ({
-      values: async () => {
-        if (table === tables.snapshots) calls.snapshots += 1;
+      values: async (value) => {
+        if (table === tables.snapshots) {
+          calls.snapshots += 1;
+          calls.savedSnapshots.push(value);
+        }
       },
     }),
   };
@@ -266,4 +270,60 @@ test("scheduled and selected-range reviews use the shared language-aware system 
     );
     assert.match(prompt, /summary and activity descriptions in the predominant language/);
   }
+});
+
+test("scheduled reviews enforce off-topic classification while preserving unrelated channel scores", async (t) => {
+  const calls = createHarness(t, [{
+    message: "We finished a productive project task.",
+    createdAt: new Date(),
+  }], [
+    { id: "memes-id", name: "#MEMES" },
+    { id: "off-topic-id", name: " Off-Topic " },
+    { id: "related-id", name: "memes-team" },
+  ]);
+  const { dispatchChatProductivityReviewForTeam } = await import(
+    `./chatProductivity.ts?scheduled-off-topic-${Date.now()}`
+  );
+
+  await dispatchChatProductivityReviewForTeam("team-1");
+
+  const byName = Object.fromEntries(calls.savedSnapshots.map((snapshot) => [
+    snapshot.conversationName,
+    snapshot,
+  ]));
+  for (const name of ["#MEMES", " Off-Topic "]) {
+    assert.equal(byName[name].score, 0);
+    assert.match(byName[name].summary, /off-topic/);
+    assert.match(byName[name].summary, /not counted as robotics project progress/);
+    assert.deepEqual(byName[name].activities.map(({ assessment }) => assessment), ["low_value"]);
+  }
+  assert.equal(byName["memes-team"].score, 7);
+  assert.equal(byName["memes-team"].activities[0].assessment, "productive");
+});
+
+test("selected-range reviews enforce off-topic classification for selected channels only", async (t) => {
+  const calls = createHarness(t, [{
+    message: "We completed the motor test.",
+    createdAt: new Date(),
+  }]);
+  const { reviewChatProductivityRangeForConversations } = await import(
+    `./chatProductivity.ts?selected-off-topic-${Date.now()}`
+  );
+
+  const results = await reviewChatProductivityRangeForConversations("team-1", [
+    { scope: "channel", key: "memes", name: "#MeMeS" },
+    { scope: "channel", key: "off-topic", name: "OFF-TOPIC" },
+    { scope: "channel", key: "related", name: "off-topic-help" },
+  ], "1h");
+
+  assert.equal(calls.provider, 1);
+  for (const [index, name] of [[0, "#MeMeS"], [1, "OFF-TOPIC"]]) {
+    const assessment = results[index].latest;
+    assert.equal(assessment.conversationName, name);
+    assert.equal(assessment.score, 0);
+    assert.match(assessment.summary, /off-topic/);
+    assert.deepEqual(assessment.activities.map(({ assessment: value }) => value), ["low_value"]);
+  }
+  assert.equal(results[2].latest.score, 7);
+  assert.equal(results[2].latest.activities[0].assessment, "productive");
 });

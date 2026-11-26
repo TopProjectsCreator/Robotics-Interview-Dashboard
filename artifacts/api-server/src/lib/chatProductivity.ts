@@ -25,6 +25,7 @@ import {
   activeProductivityConversationKeys,
   chatProductivityRangeStart,
   noActivityAssessment,
+  applyOffTopicProductivityRule,
   parseProductivityResults,
   type ChatProductivityRange,
   type ProductivityConversation,
@@ -260,11 +261,12 @@ async function requestProductivityResults(
   });
   const text = completion.choices?.[0]?.message?.content;
   if (typeof text !== "string") throw new Error("The AI provider returned no productivity report.");
-  return parseProductivityResults(
+  const results = parseProductivityResults(
     text,
     definitions.map((definition) => definition.key),
     Object.fromEntries(definitions.map((definition) => [definition.key, definition.name])),
   );
+  return applyOffTopicProductivityRule(results, definitions);
 }
 
 function analysisWindow(
