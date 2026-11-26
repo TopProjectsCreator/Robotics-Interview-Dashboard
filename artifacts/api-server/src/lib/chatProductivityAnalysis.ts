@@ -20,38 +20,6 @@ export type ProductivityAssessment = {
   };
 };
 
-const OFF_TOPIC_CHANNEL_NAMES = new Set(["memes", "off-topic"]);
-
-export function isOffTopicProductivityChannel(name: string): boolean {
-  return OFF_TOPIC_CHANNEL_NAMES.has(name.trim().replace(/^#/, "").trim().toLocaleLowerCase());
-}
-
-export function offTopicProductivityAssessment(name: string): ProductivityAssessment {
-  const channelName = name.trim().startsWith("#") ? name.trim() : `#${name.trim()}`;
-  return {
-    score: 0,
-    summary: `Messages in ${channelName} are off-topic and are not counted as robotics project progress.`,
-    activities: [{
-      activity: `Off-topic conversation in ${channelName}; not counted as robotics project activity.`,
-      assessment: "low_value",
-    }],
-    breakdown: { projectProgress: 0, planningCoordination: 0, focusDiscipline: 0 },
-  };
-}
-
-export function applyOffTopicProductivityRule(
-  results: Record<string, ProductivityAssessment>,
-  definitions: { scope: "shared" | "channel"; key: string; name: string }[],
-): Record<string, ProductivityAssessment> {
-  const enforcedResults = { ...results };
-  for (const definition of definitions) {
-    if (definition.scope === "channel" && isOffTopicProductivityChannel(definition.name)) {
-      enforcedResults[definition.key] = offTopicProductivityAssessment(definition.name);
-    }
-  }
-  return enforcedResults;
-}
-
 const ASSESSMENTS = new Set([
   "productive",
   "low_value",

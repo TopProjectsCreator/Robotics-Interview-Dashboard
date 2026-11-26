@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, History, LoaderCircle, PauseCircle, PlayCircle } from "lucide-react";
+import { Activity, History, ListFilter, LoaderCircle, PauseCircle, PlayCircle } from "lucide-react";
 import {
   getGetChatProductivityQueryKey,
   getListChatChannelsQueryKey,
@@ -15,6 +15,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
+  DialogTrigger,
   DialogTitle,
 } from "@/components/ui/dialog";
 
@@ -80,9 +81,15 @@ function formatPeriod(start: string | null, end: string | null): string {
   return `${format(start)} – ${format(end)}`;
 }
 
+function isOptionalProductivityChannel(name: string): boolean {
+  const normalized = name.trim().replace(/^#/, "").trim().toLocaleLowerCase();
+  return normalized === "memes" || normalized === "off-topic";
+}
+
 export function ChatProductivityMeter() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [channelPickerOpen, setChannelPickerOpen] = useState(false);
   const [tab, setTab] = useState<"latest" | "history">("latest");
   const [acknowledged, setAcknowledged] = useState(false);
   const channelsQuery = useListChatChannels({ query: { queryKey: getListChatChannelsQueryKey(), staleTime: 30_000 } });
@@ -91,7 +98,9 @@ export function ChatProductivityMeter() {
   const includeShared = selection?.includeShared ?? true;
   const selectedChannelIds = selection
     ? selection.channelIds.filter((id) => availableChannels.some((channel) => channel.id === id))
-    : availableChannels.map((channel) => channel.id);
+    : availableChannels.filter((channel) => !isOptionalProductivityChannel(channel.name)).map((channel) => channel.id);
+  const selectedConversationCount = Number(includeShared) + selectedChannelIds.length;
+  const totalConversationCount = availableChannels.length + 1;
   const hasSelectedConversations = includeShared || selectedChannelIds.length > 0;
   const queryParams = {
     scope: "shared" as const,
@@ -186,6 +195,7 @@ export function ChatProductivityMeter() {
       <Dialog open={open} onOpenChange={(next) => {
         setOpen(next);
         if (!next) {
+          setChannelPickerOpen(false);
           setAcknowledged(false);
           setSelectedRange("");
           setTab("latest");
@@ -237,44 +247,82 @@ export function ChatProductivityMeter() {
                   </button>
                 ))}
               </div>
-              <fieldset className="mb-3 rounded-lg border border-[#d5e0e0] p-3 dark:border-[#355663]" data-testid="fieldset-productivity-channels">
-                <legend className="px-1 text-sm font-semibold">Conversations included</legend>
-                <p className="mb-2 text-xs leading-5 text-[#667b82] dark:text-[#a9bbc2]">
-                  The combined score is the rounded mean of selected conversations with a scored review. Missing reviews and conversations with no messages are excluded.
-                </p>
-                <div className="grid max-h-40 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
-                  <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-[#f5f8f7] dark:hover:bg-[#172b38]">
-                    <input
-                      type="checkbox"
-                      checked={includeShared}
-                      onChange={(event) => changeSelection({ includeShared: event.currentTarget.checked, channelIds: selectedChannelIds })}
-                      data-testid="checkbox-productivity-conversation-team"
-                      className="h-4 w-4 accent-[#16869a]"
-                    />
-                    <span>Team conversation</span>
-                  </label>
-                  {availableChannels.map((channel) => (
-                    <label key={channel.id} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-[#f5f8f7] dark:hover:bg-[#172b38]">
-                      <input
-                        type="checkbox"
-                        checked={selectedChannelIds.includes(channel.id)}
-                        onChange={(event) => changeSelection({
-                          includeShared,
-                          channelIds: event.currentTarget.checked
-                            ? [...selectedChannelIds, channel.id]
-                            : selectedChannelIds.filter((id) => id !== channel.id),
-                        })}
-                        data-testid={`checkbox-productivity-channel-${channel.id}`}
-                        className="h-4 w-4 accent-[#16869a]"
-                      />
-                      <span className="min-w-0 truncate">{channel.name}</span>
-                    </label>
-                  ))}
-                  {!availableChannels.length && (
-                    <p className="px-2 py-2 text-xs text-[#667b82] dark:text-[#a9bbc2]">No invite-only channels are available to you.</p>
-                  )}
+              <Dialog open={channelPickerOpen} onOpenChange={setChannelPickerOpen}>
+                <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-[#d5e0e0] p-3 dark:border-[#355663]">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold">Conversations included</p>
+                    <p className="text-xs text-[#667b82] dark:text-[#a9bbc2]">
+                      {selectedConversationCount} of {totalConversationCount} selected
+                    </p>
+                  </div>
+                  <DialogTrigger asChild>
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      aria-expanded={channelPickerOpen}
+                      data-testid="button-productivity-choose-conversations"
+                      className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-[#b7d5d1] px-3 py-2 text-sm font-semibold text-[#12737d] transition hover:border-[#16869a] hover:bg-[#f2fbfa] dark:border-[#355663] dark:text-[#8fd7e0] dark:hover:bg-[#172b38]"
+                    >
+                      <ListFilter size={15} aria-hidden="true" />
+                      Choose conversations
+                    </button>
+                  </DialogTrigger>
                 </div>
-              </fieldset>
+                <DialogContent
+                  className="max-h-[85vh] max-w-md overflow-y-auto border-[#d5e0e0] bg-white text-[#23383f] dark:border-[#355663] dark:bg-[#10212b] dark:text-[#e8eef2]"
+                  data-testid="dialog-productivity-channel-picker"
+                >
+                  <DialogHeader>
+                    <DialogTitle>Choose conversations</DialogTitle>
+                    <DialogDescription className="text-[#667b82] dark:text-[#a9bbc2]">
+                      The combined score is the rounded mean of selected conversations with a scored review. Missing reviews and conversations with no messages are excluded.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <fieldset className="rounded-lg border border-[#d5e0e0] p-3 dark:border-[#355663]" data-testid="fieldset-productivity-channels">
+                    <legend className="px-1 text-sm font-semibold">Conversations included</legend>
+                    <div className="flex max-h-72 flex-col gap-1 overflow-y-auto" data-testid="list-productivity-conversations">
+                      <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-[#f5f8f7] dark:hover:bg-[#172b38]">
+                        <input
+                          type="checkbox"
+                          checked={includeShared}
+                          onChange={(event) => changeSelection({ includeShared: event.currentTarget.checked, channelIds: selectedChannelIds })}
+                          data-testid="checkbox-productivity-conversation-team"
+                          className="h-4 w-4 accent-[#16869a]"
+                        />
+                        <span>Team conversation</span>
+                      </label>
+                      {availableChannels.map((channel) => (
+                        <label key={channel.id} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-[#f5f8f7] dark:hover:bg-[#172b38]">
+                          <input
+                            type="checkbox"
+                            checked={selectedChannelIds.includes(channel.id)}
+                            onChange={(event) => changeSelection({
+                              includeShared,
+                              channelIds: event.currentTarget.checked
+                                ? [...selectedChannelIds, channel.id]
+                                : selectedChannelIds.filter((id) => id !== channel.id),
+                            })}
+                            data-testid={`checkbox-productivity-channel-${channel.id}`}
+                            className="h-4 w-4 accent-[#16869a]"
+                          />
+                          <span className="min-w-0 truncate">{channel.name}</span>
+                        </label>
+                      ))}
+                      {!availableChannels.length && (
+                        <p className="px-2 py-2 text-xs text-[#667b82] dark:text-[#a9bbc2]">No invite-only channels are available to you.</p>
+                      )}
+                    </div>
+                  </fieldset>
+                  <button
+                    type="button"
+                    onClick={() => setChannelPickerOpen(false)}
+                    data-testid="button-productivity-channel-picker-done"
+                    className="ml-auto min-h-10 rounded-lg bg-[#12737d] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#0e626b]"
+                  >
+                    Done
+                  </button>
+                </DialogContent>
+              </Dialog>
               {tab === "latest" && (
               <>
               {statusQuery.isPlaceholderData && (

@@ -3,13 +3,11 @@ import test from "node:test";
 import {
   CHAT_PRODUCTIVITY_RANGE_MS,
   activeProductivityConversationKeys,
-  applyOffTopicProductivityRule,
   buildProductivitySystemPrompt,
   buildProductivityInput,
   buildProductivityResponseFormat,
   chatProductivityRangeStart,
   noActivityAssessment,
-  isOffTopicProductivityChannel,
   parseProductivityResults,
 } from "./chatProductivityAnalysis.ts";
 
@@ -301,41 +299,4 @@ test("represents an empty history as no recorded progress rather than an inferre
     activities: [{ activity: "No recorded progress", assessment: "no_recorded_progress" }],
     breakdown: { projectProgress: 0, planningCoordination: 0, focusDiscipline: 0 },
   });
-});
-
-test("matches only the designated off-topic channel names after trimming, prefix, and case normalization", () => {
-  for (const name of ["memes", "MEMES", "#memes", " #MeMeS ", "off-topic", "OFF-TOPIC", "#off-topic", " #Off-Topic "]) {
-    assert.equal(isOffTopicProductivityChannel(name), true, name);
-  }
-  for (const name of ["memes-team", "off-topic-help", "not-memes", "team"]) {
-    assert.equal(isOffTopicProductivityChannel(name), false, name);
-  }
-});
-
-test("server enforcement marks only designated channels as low value and not project progress", () => {
-  const results = applyOffTopicProductivityRule({
-    memes: validAssessment,
-    "off-topic": validAssessment,
-    "memes-team": validAssessment,
-    team: validAssessment,
-  }, [
-    { scope: "channel", key: "memes", name: "#MEMES" },
-    { scope: "channel", key: "off-topic", name: "Off-Topic" },
-    { scope: "channel", key: "memes-team", name: "memes-team" },
-    { scope: "shared", key: "team", name: "memes" },
-  ]);
-
-  for (const key of ["memes", "off-topic"]) {
-    assert.equal(results[key].score, 0);
-    assert.match(results[key].summary, /off-topic/);
-    assert.match(results[key].summary, /not counted as robotics project progress/);
-    assert.deepEqual(results[key].breakdown, {
-      projectProgress: 0,
-      planningCoordination: 0,
-      focusDiscipline: 0,
-    });
-    assert.deepEqual(results[key].activities.map(({ assessment }) => assessment), ["low_value"]);
-  }
-  assert.equal(results["memes-team"], validAssessment);
-  assert.equal(results.team, validAssessment);
 });

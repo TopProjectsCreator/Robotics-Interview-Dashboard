@@ -47,6 +47,7 @@ const emptyHistory: ProductivityHistory = {
 let status: ProductivityStatus;
 let history: ProductivityHistory;
 let rangeReviewHasNoMessages: boolean;
+let channels: { id: string; name: string }[];
 const requests: { path: string; method: string; body?: Record<string, unknown> }[] = [];
 const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input), window.location.origin);
@@ -63,7 +64,16 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   }
   if (url.pathname.endsWith("/queue/chat/channels") && method === "GET") {
     return jsonResponse({
-      items: [{ id: "drive-team", name: "Drive team", emoji: null, createdBy: "admin", createdAt: "", updatedAt: "", members: [], youAreMember: true, canManage: false }],
+      items: channels.map((channel) => ({
+        ...channel,
+        emoji: null,
+        createdBy: "admin",
+        createdAt: "",
+        updatedAt: "",
+        members: [],
+        youAreMember: true,
+        canManage: false,
+      })),
     });
   }
   if (url.pathname.endsWith("/queue/chat/productivity/history") && method === "GET") {
@@ -120,10 +130,28 @@ function renderMeter() {
   );
 }
 
+async function openChannelPicker() {
+  fireEvent.click(await screen.findByTestId("button-productivity-choose-conversations"));
+  return screen.findByRole("dialog", { name: "Choose conversations" });
+}
+
+function closeChannelPicker() {
+  fireEvent.click(screen.getByTestId("button-productivity-channel-picker-done"));
+}
+
+function queryParam(request: { path: string }, name: string): string | null {
+  return new URL(request.path, window.location.origin).searchParams.get(name);
+}
+
 beforeEach(() => {
   status = { enabled: false, canManage: true, lastRunAt: null, lastError: null, latest: null };
   history = emptyHistory;
   rangeReviewHasNoMessages = false;
+  channels = [
+    { id: "drive-team", name: "Drive team" },
+    { id: "memes-id", name: " #MEMES " },
+    { id: "off-topic-id", name: " Off-Topic " },
+  ];
   requests.length = 0;
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
@@ -149,13 +177,17 @@ describe("ChatProductivityMeter", () => {
     expect(await screen.findByText("A coordinator has not enabled AI productivity reviews.")).toBeInTheDocument();
     expect(await screen.findByTestId("checkbox-chat-productivity-notice")).toBeInTheDocument();
     expect(screen.getByText(/selected message text may contain personal details/)).toBeInTheDocument();
+    await openChannelPicker();
     expect(screen.getByTestId("checkbox-productivity-conversation-team")).toBeChecked();
     expect(screen.getByTestId("checkbox-productivity-channel-drive-team")).toBeChecked();
+    expect(screen.getByTestId("checkbox-productivity-channel-memes-id")).not.toBeChecked();
+    expect(screen.getByTestId("checkbox-productivity-channel-off-topic-id")).not.toBeChecked();
     expect(screen.getByTestId("button-enable-chat-productivity")).toBeDisabled();
     expect(requests.some((request) =>
       request.method === "GET" && request.path.includes("scope=shared") &&
       request.path.includes("includeShared=true") && request.path.includes("channelIds=drive-team"),
     )).toBe(true);
+    closeChannelPicker();
 
     fireEvent.click(screen.getByTestId("checkbox-chat-productivity-notice"));
     fireEvent.click(screen.getByTestId("button-enable-chat-productivity"));
@@ -278,17 +310,24 @@ describe("ChatProductivityMeter", () => {
     expect(screen.getByTestId("list-productivity-channel-scores")).toHaveTextContent("Drive team7/10");
   });
 
-  it("keeps the empty-selection prompt and theme-aware channel checkboxes usable", async () => {
+  it("keeps the empty-selection prompt and a vertical, theme-aware conversation picker usable", async () => {
     renderMeter();
     fireEvent.click(await screen.findByTestId("button-chat-productivity"));
+    await openChannelPicker();
     const teamCheckbox = await screen.findByTestId("checkbox-productivity-conversation-team");
-    let channelCheckbox = screen.getByTestId("checkbox-productivity-channel-drive-team");
+    const channelCheckbox = screen.getByTestId("checkbox-productivity-channel-drive-team");
     expect(teamCheckbox.className).toContain("accent-[#16869a]");
     expect(screen.getByTestId("fieldset-productivity-channels").className).toContain("dark:border-[#355663]");
+    expect(screen.getByTestId("dialog-productivity-channel-picker").className).toContain("dark:bg-[#10212b]");
+    expect(screen.getByTestId("dialog-productivity-channel-picker").className).toContain("bg-white");
+    expect(screen.getByTestId("list-productivity-conversations").className).toContain("flex-col");
+    expect(screen.getByRole("checkbox", { name: "Team conversation" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Drive team" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "#MEMES" })).not.toBeChecked();
 
     fireEvent.click(teamCheckbox);
-    channelCheckbox = await screen.findByTestId("checkbox-productivity-channel-drive-team");
     fireEvent.click(channelCheckbox);
+    closeChannelPicker();
 
     expect(await screen.findByTestId("status-productivity-no-selection")).toHaveTextContent(
       "Select at least one conversation",
@@ -329,8 +368,10 @@ describe("ChatProductivityMeter", () => {
     status = { enabled: true, canManage: false, lastRunAt: null, lastError: null, latest: null };
     renderMeter();
     fireEvent.click(await screen.findByTestId("button-chat-productivity"));
+    await openChannelPicker();
     fireEvent.click(await screen.findByTestId("checkbox-productivity-conversation-team"));
-    await screen.findByTestId("checkbox-productivity-channel-drive-team");
+    fireEvent.click(screen.getByTestId("checkbox-productivity-channel-memes-id"));
+    closeChannelPicker();
 
     fireEvent.change(screen.getByTestId("select-chat-productivity-range"), {
       target: { value: "1d" },
@@ -339,7 +380,7 @@ describe("ChatProductivityMeter", () => {
     expect(requests.find((request) => request.method === "POST")?.body).toEqual({
       scope: "shared",
       includeShared: false,
-      channelIds: ["drive-team"],
+      channelIds: ["drive-team", "memes-id"],
       range: "1d",
     });
 
@@ -348,12 +389,35 @@ describe("ChatProductivityMeter", () => {
     const historyRequest = requests.find((request) =>
       request.method === "GET" && request.path.includes("/queue/chat/productivity/history"),
     );
-    expect(historyRequest?.path).toContain("includeShared=false");
-    expect(historyRequest?.path).toContain("channelIds=drive-team");
+    expect(queryParam(historyRequest!, "includeShared")).toBe("false");
+    expect(queryParam(historyRequest!, "channelIds")?.split(",")).toEqual(["drive-team", "memes-id"]);
     expect(requests.some((request) =>
       request.method === "GET" && request.path.includes("/queue/chat/productivity?") &&
-      request.path.includes("includeShared=false") && request.path.includes("channelIds=drive-team"),
+      queryParam(request, "includeShared") === "false" &&
+      queryParam(request, "channelIds") === "drive-team,memes-id",
     )).toBe(true);
+  });
+
+  it("lets users opt a designated channel in and out of the latest review selection", async () => {
+    status = { enabled: true, canManage: false, lastRunAt: null, lastError: null, latest: null };
+    renderMeter();
+    fireEvent.click(await screen.findByTestId("button-chat-productivity"));
+    await openChannelPicker();
+    const memesCheckbox = screen.getByTestId("checkbox-productivity-channel-memes-id");
+
+    fireEvent.click(memesCheckbox);
+    expect(memesCheckbox).toBeChecked();
+    await waitFor(() => expect(requests.some((request) =>
+      request.method === "GET" && request.path.includes("/queue/chat/productivity?") &&
+      queryParam(request, "channelIds") === "drive-team,memes-id",
+    )).toBe(true));
+
+    fireEvent.click(memesCheckbox);
+    expect(memesCheckbox).not.toBeChecked();
+    await waitFor(() => expect(requests.some((request) =>
+      request.method === "GET" && request.path.includes("/queue/chat/productivity?") &&
+      queryParam(request, "channelIds") === "drive-team",
+    )).toBe(true));
   });
 
   it("shows no review when the selected period has no chat messages", async () => {

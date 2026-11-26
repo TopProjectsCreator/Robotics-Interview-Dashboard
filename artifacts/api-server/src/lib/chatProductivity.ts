@@ -25,7 +25,6 @@ import {
   activeProductivityConversationKeys,
   chatProductivityRangeStart,
   noActivityAssessment,
-  applyOffTopicProductivityRule,
   parseProductivityResults,
   type ChatProductivityRange,
   type ProductivityConversation,
@@ -266,7 +265,7 @@ async function requestProductivityResults(
     definitions.map((definition) => definition.key),
     Object.fromEntries(definitions.map((definition) => [definition.key, definition.name])),
   );
-  return applyOffTopicProductivityRule(results, definitions);
+  return results;
 }
 
 function analysisWindow(
