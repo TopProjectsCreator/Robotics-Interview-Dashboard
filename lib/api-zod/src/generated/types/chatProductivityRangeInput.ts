@@ -12,5 +12,12 @@ export interface ChatProductivityRangeInput {
   scope: ChatProductivityRangeInputScope;
   /** Invite-only channel id; the caller must be a member or have chat management permission. */
   channelId?: string;
+  /** Include the shared team conversation in this selected set. */
+  includeShared?: boolean;
+  /**
+     * Invite-only channels to assess. Every channel is checked against the signed-in user's access.
+     * @maxItems 100
+     */
+  channelIds?: string[];
   range: ChatProductivityRangeInputRange;
 }

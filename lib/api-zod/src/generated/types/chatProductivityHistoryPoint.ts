@@ -8,6 +8,9 @@
 import type { ChatProductivityBreakdown } from './chatProductivityBreakdown';
 
 export interface ChatProductivityHistoryPoint {
+  conversationName?: string;
+  /** @nullable */
+  channelId?: string | null;
   /**
      * @minimum 0
      * @maximum 10

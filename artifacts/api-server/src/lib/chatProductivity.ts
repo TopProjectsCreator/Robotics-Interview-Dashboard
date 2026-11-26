@@ -150,12 +150,12 @@ async function loadConversations(
   teamId: string,
   windowStart: Date,
   windowEnd: Date,
-  selectedConversation?: ConversationDefinition,
+  selectedConversations?: ConversationDefinition[],
 ): Promise<{
   definitions: ConversationDefinition[];
   conversations: ProductivityConversation[];
 }> {
-  const channels = selectedConversation
+  const channels = selectedConversations
     ? []
     : await db.select({
       id: chatChannelsTable.id,
@@ -164,8 +164,8 @@ async function loadConversations(
       .where(eq(chatChannelsTable.teamId, teamId))
       .orderBy(chatChannelsTable.name);
 
-  const definitions: ConversationDefinition[] = selectedConversation
-    ? [selectedConversation]
+  const definitions: ConversationDefinition[] = selectedConversations
+    ? selectedConversations
     : [
       { scope: "shared", key: "team", name: "Team conversation" },
       ...channels.map((channel) => ({
@@ -353,14 +353,12 @@ async function reviewTeam(teamId: string): Promise<void> {
   }
 }
 
-/** Runs an on-demand assessment for one authorized conversation without persisting it. */
-export async function reviewChatProductivityRange(
+/** Runs one on-demand assessment across the selected authorized conversations. */
+export async function reviewChatProductivityRangeForConversations(
   teamId: string,
-  scope: ConversationDefinition["scope"],
-  conversationKey: string,
-  conversationName: string,
+  definitions: ConversationDefinition[],
   range: ChatProductivityRange,
-): Promise<{
+): Promise<{ definition: ConversationDefinition; latest: {
   conversationName: string;
   score: number;
   summary: string;
@@ -369,14 +367,16 @@ export async function reviewChatProductivityRange(
   periodStart: Date | null;
   periodEnd: Date | null;
   createdAt: Date;
-} | null> {
+} | null }[]> {
   let stage = "load selected conversation history";
   try {
     const windowEnd = new Date();
     const windowStart = chatProductivityRangeStart(range, windowEnd);
-    const definition: ConversationDefinition = { scope, key: conversationKey, name: conversationName };
-    const { conversations } = await loadConversations(teamId, windowStart, windowEnd, definition);
-    if (!conversations[0]?.messages.length) return null;
+    const { conversations } = await loadConversations(teamId, windowStart, windowEnd, definitions);
+    const conversationsWithMessages = conversations.filter((conversation) => conversation.messages.length > 0);
+    if (!conversationsWithMessages.length) {
+      return definitions.map((definition) => ({ definition, latest: null }));
+    }
 
     stage = "resolve model settings";
     const { modelId, contextLength, reasoningOptions } = await resolveModelSettings(teamId);
@@ -386,13 +386,16 @@ export async function reviewChatProductivityRange(
       .limit(1);
     stage = "prepare selected-range context";
     const input = buildProductivityInput(
-      conversations,
+      conversationsWithMessages,
       inputBudgetBytes(contextLength),
       windowStart,
       windowEnd,
     );
-    const includedMessages = input.includedMessages.get(conversationKey) ?? [];
-    if (!activeProductivityConversationKeys(input.includedMessages).has(conversationKey)) return null;
+    const activeKeys = activeProductivityConversationKeys(input.includedMessages);
+    const activeDefinitions = definitions.filter((definition) => activeKeys.has(definition.key));
+    if (!activeDefinitions.length) {
+      return definitions.map((definition) => ({ definition, latest: null }));
+    }
 
     stage = "request selected-range AI assessment";
     const results = await requestProductivityResults(
@@ -400,24 +403,47 @@ export async function reviewChatProductivityRange(
       modelId,
       "on_demand",
       reasoningOptions,
-      [definition],
+      activeDefinitions,
       input,
       windowStart,
       windowEnd,
       settings?.customMessage ?? "",
     );
-    const assessment = results[conversationKey] ?? noActivityAssessment();
-    const { periodStart, periodEnd } = analysisWindow(includedMessages, windowStart, windowEnd);
-    return {
-      conversationName,
-      ...assessment,
-      periodStart,
-      periodEnd,
-      createdAt: new Date(),
-    };
+    const createdAt = new Date();
+    return definitions.map((definition) => {
+      const includedMessages = input.includedMessages.get(definition.key) ?? [];
+      if (!activeKeys.has(definition.key)) return { definition, latest: null };
+      const { periodStart, periodEnd } = analysisWindow(includedMessages, windowStart, windowEnd);
+      return {
+        definition,
+        latest: {
+          conversationName: definition.name,
+          ...(results[definition.key] ?? noActivityAssessment()),
+          periodStart,
+          periodEnd,
+          createdAt,
+        },
+      };
+    });
   } catch (error) {
     throw new ProductivityReviewError(stage, error);
   }
+}
+
+/** Backwards-compatible wrapper for callers assessing exactly one conversation. */
+export async function reviewChatProductivityRange(
+  teamId: string,
+  scope: ConversationDefinition["scope"],
+  conversationKey: string,
+  conversationName: string,
+  range: ChatProductivityRange,
+) {
+  const [result] = await reviewChatProductivityRangeForConversations(
+    teamId,
+    [{ scope, key: conversationKey, name: conversationName }],
+    range,
+  );
+  return result?.latest ?? null;
 }
 
 async function claimDueReview(teamId: string): Promise<boolean> {

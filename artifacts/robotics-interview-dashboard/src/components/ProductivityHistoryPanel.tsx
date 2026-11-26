@@ -13,13 +13,14 @@ import {
 } from "recharts";
 import { CalendarDays, History, LoaderCircle, TrendingUp } from "lucide-react";
 import {
+  getGetChatProductivityHistoryQueryKey,
   useGetChatProductivityHistory,
   type ChatProductivityHistoryRange,
 } from "@workspace/api-client-react";
 
 type Props = {
-  scope: "shared" | "channel";
-  channelId?: string;
+  includeShared: boolean;
+  channelIds: string[];
 };
 
 const historyRangeLabels: Record<ChatProductivityHistoryRange, string> = {
@@ -65,13 +66,18 @@ function scoreBadgeColor(score: number): string {
  * while the History tab is visible so the query and the charting library are
  * paid for on demand.
  */
-export function ProductivityHistoryPanel({ scope, channelId }: Props) {
+export function ProductivityHistoryPanel({ includeShared, channelIds }: Props) {
   const [range, setRange] = useState<ChatProductivityHistoryRange>("30d");
-  const historyQuery = useGetChatProductivityHistory({
-    scope,
-    ...(scope === "channel" && channelId ? { channelId } : {}),
+  const hasSelection = includeShared || channelIds.length > 0;
+  const queryParams = {
+    scope: "shared" as const,
+    includeShared,
+    channelIds,
     range,
     tzOffsetMinutes: new Date().getTimezoneOffset(),
+  };
+  const historyQuery = useGetChatProductivityHistory(queryParams, {
+    query: { queryKey: getGetChatProductivityHistoryQueryKey(queryParams), enabled: hasSelection },
   });
   const data = historyQuery.data;
 
@@ -133,6 +139,10 @@ export function ProductivityHistoryPanel({ scope, channelId }: Props) {
         <p role="alert" data-testid="status-productivity-history-error" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
           Could not load the productivity history. Try again shortly.
         </p>
+      ) : !hasSelection ? (
+        <p role="status" data-testid="status-productivity-history-no-selection" className="rounded-lg border border-dashed border-[#cbd8d6] bg-[#f5f8f7] p-4 text-sm text-[#52666e] dark:border-[#355663] dark:bg-[#172b38] dark:text-[#c2d0d6]">
+          Select at least one conversation to view productivity history.
+        </p>
       ) : !data || data.reviewCount === 0 ? (
         <div data-testid="status-productivity-history-empty" className="rounded-xl border border-dashed border-[#cbd8d6] p-6 text-center dark:border-[#355663]">
           <History size={22} className="mx-auto text-[#7b8a8f]" aria-hidden="true" />
@@ -143,6 +153,9 @@ export function ProductivityHistoryPanel({ scope, channelId }: Props) {
         </div>
       ) : (
         <>
+          <p className="text-[11px] leading-4 text-[#71858b] dark:text-[#a9bbc2]">
+            Daily averages pool retained reviews from selected conversations; each trend point is one conversation review.
+          </p>
           {data.truncated && (
             <p role="status" data-testid="status-productivity-history-truncated" className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
               More than {data.points.length.toLocaleString()} reviews fall in this range; the trend chart shows the most recent ones. Daily averages cover all {data.reviewCount.toLocaleString()} retained reviews.
@@ -242,7 +255,7 @@ export function ProductivityHistoryPanel({ scope, channelId }: Props) {
                     {point.score}/10
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[10px] tabular-nums text-[#71858b] dark:text-[#a9bbc2]">{formatPointTime(point.createdAt)}</span>
+                    <span className="block text-[10px] tabular-nums text-[#71858b] dark:text-[#a9bbc2]">{point.conversationName ? `${point.conversationName} · ` : ""}{formatPointTime(point.createdAt)}</span>
                     <span className="mt-0.5 line-clamp-2 block text-xs leading-4" title={point.summary}>{point.summary}</span>
                   </span>
                 </div>

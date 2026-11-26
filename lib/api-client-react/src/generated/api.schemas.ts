@@ -3066,6 +3066,9 @@ export interface ChatProductivityBreakdown {
 }
 
 export interface ChatProductivityHistoryPoint {
+  conversationName?: string;
+  /** @nullable */
+  channelId?: string | null;
   /**
      * @minimum 0
      * @maximum 10
@@ -3145,6 +3148,13 @@ export interface ChatProductivitySnapshot {
   createdAt: string;
 }
 
+export interface ChatProductivityConversation {
+  conversationName: string;
+  /** @nullable */
+  channelId: string | null;
+  latest: ChatProductivitySnapshot | null;
+}
+
 export interface ChatProductivityStatus {
   enabled: boolean;
   canManage: boolean;
@@ -3153,6 +3163,8 @@ export interface ChatProductivityStatus {
   /** @nullable */
   lastError: string | null;
   latest: ChatProductivitySnapshot | null;
+  /** @maxItems 101 */
+  conversations: ChatProductivityConversation[];
 }
 
 export type ChatProductivityRangeInputScope = typeof ChatProductivityRangeInputScope[keyof typeof ChatProductivityRangeInputScope];
@@ -3179,6 +3191,13 @@ export interface ChatProductivityRangeInput {
   scope: ChatProductivityRangeInputScope;
   /** Invite-only channel id; the caller must be a member or have chat management permission. */
   channelId?: string;
+  /** Include the shared team conversation in this selected set. */
+  includeShared?: boolean;
+  /**
+     * Invite-only channels to assess. Every channel is checked against the signed-in user's access.
+     * @maxItems 100
+     */
+  channelIds?: string[];
   range: ChatProductivityRangeInputRange;
 }
 
@@ -5866,6 +5885,15 @@ scope?: GetChatProductivityScope;
  * Invite-only channel id; the caller must be a member or have chat management permission.
  */
 channelId?: string;
+/**
+ * Include the shared team conversation in the selected set.
+ */
+includeShared?: boolean;
+/**
+ * Comma-separated invite-only channel ids to include. Every channel is checked against the signed-in user's access.
+ * @maxItems 100
+ */
+channelIds?: string[];
 };
 
 export type GetChatProductivityScope = typeof GetChatProductivityScope[keyof typeof GetChatProductivityScope];
@@ -5882,6 +5910,15 @@ scope?: GetChatProductivityHistoryScope;
  * Invite-only channel id; the caller must be a member or have chat management permission.
  */
 channelId?: string;
+/**
+ * Include the shared team conversation in the selected set.
+ */
+includeShared?: boolean;
+/**
+ * Comma-separated invite-only channel ids to include. Every channel is checked against the signed-in user's access.
+ * @maxItems 100
+ */
+channelIds?: string[];
 range?: GetChatProductivityHistoryRange;
 /**
  * Browser timezone offset in minutes (`Date.getTimezoneOffset()`). Used to bucket reviews into local calendar days; defaults to UTC.

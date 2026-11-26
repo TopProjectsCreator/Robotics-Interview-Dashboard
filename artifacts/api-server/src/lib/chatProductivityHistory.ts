@@ -2,6 +2,8 @@ export type ProductivityHistoryRow = {
   score: number;
   summary: string;
   breakdown: unknown;
+  conversationName?: string;
+  channelId?: string | null;
   periodStart: Date | string | null;
   periodEnd: Date | string | null;
   createdAt: Date;
@@ -52,6 +54,8 @@ export function buildProductivityHistory(
 
   const truncated = eligibleRows.length > maxPoints;
   const points = (truncated ? eligibleRows.slice(-maxPoints) : eligibleRows).map((row) => ({
+    ...(row.conversationName !== undefined ? { conversationName: row.conversationName } : {}),
+    ...(row.channelId !== undefined ? { channelId: row.channelId } : {}),
     score: row.score,
     summary: row.summary,
     breakdown: row.breakdown,

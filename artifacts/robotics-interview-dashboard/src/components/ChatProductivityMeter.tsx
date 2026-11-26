@@ -1,9 +1,11 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Activity, History, LoaderCircle, PauseCircle, PlayCircle } from "lucide-react";
 import {
   getGetChatProductivityQueryKey,
+  getListChatChannelsQueryKey,
   useGetChatProductivity,
+  useListChatChannels,
   useReviewChatProductivityRange,
   useUpdateChatProductivitySettings,
   type ChatProductivityRangeInputRange,
@@ -19,11 +21,6 @@ import {
 // Kept out of the initial bundle: recharts is the app's heaviest dependency and
 // history charts are only needed once the user opens that tab.
 const ProductivityHistoryPanel = lazy(() => import("./ProductivityHistoryPanel"));
-
-type Props = {
-  scope: "shared" | "channel";
-  channelId?: string;
-};
 
 type ActivityAssessment =
   | "productive"
@@ -83,30 +80,43 @@ function formatPeriod(start: string | null, end: string | null): string {
   return `${format(start)} – ${format(end)}`;
 }
 
-export function ChatProductivityMeter({ scope, channelId }: Props) {
+export function ChatProductivityMeter() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"latest" | "history">("latest");
   const [acknowledged, setAcknowledged] = useState(false);
+  const channelsQuery = useListChatChannels({ query: { queryKey: getListChatChannelsQueryKey(), staleTime: 30_000 } });
+  const availableChannels = channelsQuery.data?.items ?? [];
+  const [selection, setSelection] = useState<{ includeShared: boolean; channelIds: string[] } | null>(null);
+  const includeShared = selection?.includeShared ?? true;
+  const selectedChannelIds = selection
+    ? selection.channelIds.filter((id) => availableChannels.some((channel) => channel.id === id))
+    : availableChannels.map((channel) => channel.id);
+  const hasSelectedConversations = includeShared || selectedChannelIds.length > 0;
   const queryParams = {
-    scope,
-    ...(scope === "channel" && channelId ? { channelId } : {}),
+    scope: "shared" as const,
+    includeShared,
+    channelIds: selectedChannelIds,
   };
   const queryKey = getGetChatProductivityQueryKey(queryParams);
   const [selectedRange, setSelectedRange] = useState<ChatProductivityRangeInputRange | "">("");
   const statusQuery = useGetChatProductivity(queryParams, {
     query: {
       queryKey,
-      enabled: scope === "shared" || Boolean(channelId),
+      enabled: channelsQuery.isSuccess,
       refetchInterval: 60_000,
+      placeholderData: (previousData) => previousData,
     },
   });
   const rangeReview = useReviewChatProductivityRange();
   const resetRangeReview = rangeReview.reset;
   const updateSettings = useUpdateChatProductivitySettings();
   const status = statusQuery.data;
-  const latest = status?.latest;
+  const latest = statusQuery.isPlaceholderData ? undefined : status?.latest;
   const displayedLatest = selectedRange ? rangeReview.data?.latest : latest;
+  const displayedChannelAssessments = selectedRange
+    ? rangeReview.data?.conversations ?? []
+    : statusQuery.isPlaceholderData ? [] : status?.conversations ?? [];
   const score = latest?.score;
   const percent = score === undefined ? null : Math.round(score * 10);
   const meterColor = score === undefined ? "bg-slate-400" : scoreColor(score).split(" ")[0];
@@ -119,10 +129,11 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
     await queryClient.invalidateQueries({ queryKey });
   };
 
-  useEffect(() => {
+  const changeSelection = (next: { includeShared: boolean; channelIds: string[] }) => {
+    setSelection(next);
     setSelectedRange("");
     resetRangeReview();
-  }, [scope, channelId, resetRangeReview]);
+  };
 
   const chooseRange = (value: string) => {
     const range = value as ChatProductivityRangeInputRange | "";
@@ -131,8 +142,9 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
     if (!range) return;
     void rangeReview.mutateAsync({
       data: {
-        scope,
-        ...(scope === "channel" && channelId ? { channelId } : {}),
+        scope: "shared",
+        includeShared,
+        channelIds: selectedChannelIds,
         range,
       },
     }).catch(() => {});
@@ -188,15 +200,15 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
               {displayedLatest?.conversationName ?? "Team productivity"}
             </DialogTitle>
             <DialogDescription className="text-[#667b82] dark:text-[#a9bbc2]">
-              AI estimate from recorded shared-chat activity. Select a time range for a one-time assessment. It is not an individual performance rating.
+              AI estimate from selected team and invite-only conversations. Select a time range for a one-time assessment. It is not an individual performance rating.
             </DialogDescription>
           </DialogHeader>
 
-          {statusQuery.isLoading ? (
+          {channelsQuery.isLoading || (statusQuery.isLoading && !statusQuery.isPlaceholderData) ? (
             <div className="flex items-center gap-2 py-10 text-sm text-[#667b82] dark:text-[#a9bbc2]" data-testid="status-chat-productivity-loading">
               <LoaderCircle size={16} className="animate-spin" /> Loading the latest assessment…
             </div>
-          ) : statusQuery.isError ? (
+          ) : channelsQuery.isError || statusQuery.isError ? (
             <p role="alert" data-testid="status-chat-productivity-error" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
               Could not load the productivity assessment. Try again shortly.
             </p>
@@ -225,15 +237,63 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
                   </button>
                 ))}
               </div>
+              <fieldset className="mb-3 rounded-lg border border-[#d5e0e0] p-3 dark:border-[#355663]" data-testid="fieldset-productivity-channels">
+                <legend className="px-1 text-sm font-semibold">Conversations included</legend>
+                <p className="mb-2 text-xs leading-5 text-[#667b82] dark:text-[#a9bbc2]">
+                  The combined score is the rounded mean of selected conversations with a scored review. Missing reviews and conversations with no messages are excluded.
+                </p>
+                <div className="grid max-h-40 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-[#f5f8f7] dark:hover:bg-[#172b38]">
+                    <input
+                      type="checkbox"
+                      checked={includeShared}
+                      onChange={(event) => changeSelection({ includeShared: event.currentTarget.checked, channelIds: selectedChannelIds })}
+                      data-testid="checkbox-productivity-conversation-team"
+                      className="h-4 w-4 accent-[#16869a]"
+                    />
+                    <span>Team conversation</span>
+                  </label>
+                  {availableChannels.map((channel) => (
+                    <label key={channel.id} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-[#f5f8f7] dark:hover:bg-[#172b38]">
+                      <input
+                        type="checkbox"
+                        checked={selectedChannelIds.includes(channel.id)}
+                        onChange={(event) => changeSelection({
+                          includeShared,
+                          channelIds: event.currentTarget.checked
+                            ? [...selectedChannelIds, channel.id]
+                            : selectedChannelIds.filter((id) => id !== channel.id),
+                        })}
+                        data-testid={`checkbox-productivity-channel-${channel.id}`}
+                        className="h-4 w-4 accent-[#16869a]"
+                      />
+                      <span className="min-w-0 truncate">{channel.name}</span>
+                    </label>
+                  ))}
+                  {!availableChannels.length && (
+                    <p className="px-2 py-2 text-xs text-[#667b82] dark:text-[#a9bbc2]">No invite-only channels are available to you.</p>
+                  )}
+                </div>
+              </fieldset>
               {tab === "latest" && (
               <>
+              {statusQuery.isPlaceholderData && (
+                <p role="status" className="mb-3 flex items-center gap-2 text-sm text-[#667b82] dark:text-[#a9bbc2]">
+                  <LoaderCircle size={14} className="animate-spin" /> Updating scores for this selection…
+                </p>
+              )}
+              {!hasSelectedConversations && (
+                <p role="status" data-testid="status-productivity-no-selection" className="mb-3 rounded-lg border border-dashed border-[#cbd8d6] bg-[#f5f8f7] p-3 text-sm text-[#52666e] dark:border-[#355663] dark:bg-[#172b38] dark:text-[#c2d0d6]">
+                  Select at least one conversation to view a productivity score.
+                </p>
+              )}
               <section className="rounded-lg border border-[#e0e8e7] p-3 dark:border-[#355663]">
                 <label htmlFor="select-chat-productivity-range" className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                   <span>View time range</span>
                   <select
                     id="select-chat-productivity-range"
                     value={selectedRange}
-                    disabled={!status?.enabled || rangeReview.isPending}
+                    disabled={!status?.enabled || statusQuery.isFetching || rangeReview.isPending || !hasSelectedConversations}
                     onChange={(event) => chooseRange(event.currentTarget.value)}
                     data-testid="select-chat-productivity-range"
                     className="min-w-[180px] rounded-lg border border-[#d5e0e0] bg-white px-3 py-2 text-sm dark:border-[#355663] dark:bg-[#172b38]"
@@ -273,7 +333,7 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
                 </p>
               )}
 
-              {displayedLatest && !rangeReview.isPending && (
+              {displayedLatest && !rangeReview.isPending && hasSelectedConversations && (
                 <section className="rounded-xl border border-[#e0e8e7] p-4 dark:border-[#355663]" data-testid="panel-chat-productivity-details">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -296,6 +356,17 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
                     Estimated from {formatPeriod(displayedLatest.periodStart, displayedLatest.periodEnd)}.
                   </p>
                   <p className="mt-3 text-sm leading-6">{displayedLatest.summary}</p>
+                  <div className="my-4 border-t border-[#e7edec] dark:border-[#355663]" />
+                  <h3 className="text-sm font-bold">Channel-level scores</h3>
+                  <p className="mt-1 text-[11px] text-[#71858b] dark:text-[#a9bbc2]">Only selected conversations with an assessment contribute to the combined mean.</p>
+                  <ul className="mt-2 divide-y divide-[#edf1f0] dark:divide-[#263e49]" data-testid="list-productivity-channel-scores">
+                    {displayedChannelAssessments.map((item) => (
+                      <li key={item.channelId ?? "team"} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <span className="min-w-0 truncate">{item.conversationName}</span>
+                        <span className="shrink-0 font-semibold tabular-nums">{item.latest ? `${item.latest.score}/10` : "No assessment"}</span>
+                      </li>
+                    ))}
+                  </ul>
 
                   <div className="my-5 border-t border-[#e7edec] dark:border-[#355663]" />
                   <h3 className="text-sm font-bold">What the team did</h3>
@@ -347,7 +418,7 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
                 </p>
               )}
 
-              {!displayedLatest && !selectedRange && (
+              {!displayedLatest && !selectedRange && hasSelectedConversations && !statusQuery.isPlaceholderData && (
                 <p data-testid="status-chat-productivity-empty" className="rounded-lg border border-[#e0e8e7] bg-[#f5f8f7] p-3 text-sm text-[#52666e] dark:border-[#355663] dark:bg-[#172b38] dark:text-[#c2d0d6]">
                   {status?.enabled
                     ? status.lastError
@@ -357,6 +428,19 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
                         : "A review will be created after chat messages are sent."
                     : "A coordinator has not enabled AI productivity reviews."}
                 </p>
+              )}
+              {!displayedLatest && hasSelectedConversations && !statusQuery.isPlaceholderData && !rangeReview.isPending && displayedChannelAssessments.length > 0 && (
+                <section className="rounded-lg border border-[#e0e8e7] p-3 dark:border-[#355663]" aria-label="Selected conversation review status">
+                  <h3 className="text-sm font-bold">Channel-level scores</h3>
+                  <ul className="mt-2 divide-y divide-[#edf1f0] dark:divide-[#263e49]">
+                    {displayedChannelAssessments.map((item) => (
+                      <li key={item.channelId ?? "team"} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <span className="min-w-0 truncate">{item.conversationName}</span>
+                        <span className="shrink-0 font-semibold tabular-nums">{item.latest ? `${item.latest.score}/10` : "No assessment"}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               )}
 
               <section className="rounded-lg bg-[#f5f8f7] p-3 text-xs leading-5 text-[#52666e] dark:bg-[#172b38] dark:text-[#c2d0d6]">
@@ -374,7 +458,7 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
                         data-testid="checkbox-chat-productivity-notice"
                         className="mt-1 accent-[#16869a]"
                       />
-                      <span>I understand that automatic reviews and selected-range requests send shared chat text and older context, which may contain personal details, to the configured AI provider. Only the selected range is scored; scores are visible to conversation members.</span>
+                      <span>I understand that automatic reviews and selected-range requests send selected team and invite-only chat text and older context, which may contain personal details, to the configured AI provider. Only the selected range is scored; scores are visible to conversation members.</span>
                     </label>
                   )}
                   {updateSettings.isError && (
@@ -415,9 +499,9 @@ export function ChatProductivityMeter({ scope, channelId }: Props) {
                   </div>
                 )}>
                   <ProductivityHistoryPanel
-                    key={scope === "channel" ? `channel:${channelId ?? "unknown"}` : "shared"}
-                    scope={scope}
-                    channelId={channelId}
+                    key="selected-productivity-history"
+                    includeShared={includeShared}
+                    channelIds={selectedChannelIds}
                   />
                 </Suspense>
               )}

@@ -197,6 +197,7 @@ export * from './chatPollVoteInput';
 export * from './chatProductivityActivity';
 export * from './chatProductivityActivityAssessment';
 export * from './chatProductivityBreakdown';
+export * from './chatProductivityConversation';
 export * from './chatProductivityHistory';
 export * from './chatProductivityHistoryDay';
 export * from './chatProductivityHistoryPoint';

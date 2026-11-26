@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { ChatProductivityConversation } from './chatProductivityConversation';
 import type { ChatProductivitySnapshot } from './chatProductivitySnapshot';
 
 export interface ChatProductivityStatus {
@@ -15,4 +16,6 @@ export interface ChatProductivityStatus {
   /** @nullable */
   lastError: string | null;
   latest: ChatProductivitySnapshot | null;
+  /** @maxItems 101 */
+  conversations: ChatProductivityConversation[];
 }

@@ -7654,7 +7654,7 @@ export const getGetChatProductivityUrl = (params?: GetChatProductivityParams,) =
 }
 
 /**
- * @summary Get the AI productivity assessment for a shared conversation
+ * @summary Get combined AI productivity assessments for selected conversations
  */
 export const getChatProductivity = async (params?: GetChatProductivityParams, options?: Parameters<typeof customFetch>[1]): Promise<ChatProductivityStatus> => {
 
@@ -7701,7 +7701,7 @@ export type GetChatProductivityQueryError = ErrorType<unknown>
 
 
 /**
- * @summary Get the AI productivity assessment for a shared conversation
+ * @summary Get combined AI productivity assessments for selected conversations
  */
 
 export function useGetChatProductivity<TData = Awaited<ReturnType<typeof getChatProductivity>>, TError = ErrorType<unknown>>(
@@ -7738,8 +7738,8 @@ export const getGetChatProductivityHistoryUrl = (params?: GetChatProductivityHis
 }
 
 /**
- * Automatic reviews are retained as history. Returns slim review points and per-day averages for the selected range. On-demand range reviews are not stored.
- * @summary List retained automatic productivity reviews for a conversation
+ * Automatic reviews are retained as history. Only the selected, authorized conversations contribute to the review list and per-day averages. On-demand range reviews are not stored.
+ * @summary List retained automatic productivity reviews for selected conversations
  */
 export const getChatProductivityHistory = async (params?: GetChatProductivityHistoryParams, options?: Parameters<typeof customFetch>[1]): Promise<ChatProductivityHistory> => {
 
@@ -7786,7 +7786,7 @@ export type GetChatProductivityHistoryQueryError = ErrorType<unknown>
 
 
 /**
- * @summary List retained automatic productivity reviews for a conversation
+ * @summary List retained automatic productivity reviews for selected conversations
  */
 
 export function useGetChatProductivityHistory<TData = Awaited<ReturnType<typeof getChatProductivityHistory>>, TError = ErrorType<unknown>>(
@@ -7816,7 +7816,7 @@ export const getReviewChatProductivityRangeUrl = () => {
 }
 
 /**
- * @summary Re-assess chat productivity over a selected time range
+ * @summary Re-assess selected conversations over a time range
  */
 export const reviewChatProductivityRange = async (chatProductivityRangeInput: ChatProductivityRangeInput, options?: Parameters<typeof customFetch>[1]): Promise<ChatProductivityStatus> => {
 
@@ -7865,7 +7865,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ReviewChatProductivityRangeMutationError = ErrorType<unknown>
 
     /**
- * @summary Re-assess chat productivity over a selected time range
+ * @summary Re-assess selected conversations over a time range
  */
 export const useReviewChatProductivityRange = <TError = ErrorType<unknown>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reviewChatProductivityRange>>, TError,{data: BodyType<ChatProductivityRangeInput>}, TContext>, request?: SecondParameter<typeof customFetch>}

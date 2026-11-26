@@ -18,6 +18,7 @@ type ProductivityStatus = {
     periodEnd: string | null;
     createdAt: string;
   };
+  conversations?: { conversationName: string; channelId: string | null; latest: ProductivityStatus["latest"] }[];
 };
 
 type ProductivityHistory = {
@@ -60,6 +61,11 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   if (url.pathname.endsWith("/queue/chat/productivity") && method === "GET") {
     return jsonResponse(status);
   }
+  if (url.pathname.endsWith("/queue/chat/channels") && method === "GET") {
+    return jsonResponse({
+      items: [{ id: "drive-team", name: "Drive team", emoji: null, createdBy: "admin", createdAt: "", updatedAt: "", members: [], youAreMember: true, canManage: false }],
+    });
+  }
   if (url.pathname.endsWith("/queue/chat/productivity/history") && method === "GET") {
     return jsonResponse(history);
   }
@@ -76,6 +82,24 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
         periodEnd: "2026-11-11T20:00:00.000Z",
         createdAt: "2026-11-11T20:00:00.000Z",
       },
+      conversations: rangeReviewHasNoMessages ? [{
+        conversationName: "Drive team",
+        channelId: "drive-team",
+        latest: null,
+      }] : [{
+        conversationName: "Drive team",
+        channelId: "drive-team",
+        latest: {
+          conversationName: "Drive team",
+          score: 8,
+          summary: "Recent range review.",
+          activities: [{ activity: "Completed a motor test", assessment: "productive" }],
+          breakdown: { projectProgress: 8, planningCoordination: 8, focusDiscipline: 7 },
+          periodStart: "2026-11-10T20:00:00.000Z",
+          periodEnd: "2026-11-11T20:00:00.000Z",
+          createdAt: "2026-11-11T20:00:00.000Z",
+        },
+      }],
     });
   }
   if (url.pathname.endsWith("/queue/chat/productivity/settings") && method === "PUT") {
@@ -85,13 +109,13 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   return jsonResponse({ error: "Not found" }, 404);
 });
 
-function renderMeter(props: { scope: "shared" | "channel"; channelId?: string }) {
+function renderMeter() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <ChatProductivityMeter {...props} />
+      <ChatProductivityMeter />
     </QueryClientProvider>,
   );
 }
@@ -116,7 +140,7 @@ beforeEach(() => {
 
 describe("ChatProductivityMeter", () => {
   it("shows the processing notice and requires coordinator acknowledgement before enabling", async () => {
-    renderMeter({ scope: "channel", channelId: "drive-team" });
+    renderMeter();
     await screen.findByTestId("status-chat-productivity-score");
     expect(screen.getByTestId("button-chat-productivity")).toHaveTextContent("Productivity Score");
     expect(screen.getByTestId("button-chat-productivity")).toHaveAccessibleName("Open productivity meter");
@@ -125,9 +149,12 @@ describe("ChatProductivityMeter", () => {
     expect(await screen.findByText("A coordinator has not enabled AI productivity reviews.")).toBeInTheDocument();
     expect(await screen.findByTestId("checkbox-chat-productivity-notice")).toBeInTheDocument();
     expect(screen.getByText(/selected message text may contain personal details/)).toBeInTheDocument();
+    expect(screen.getByTestId("checkbox-productivity-conversation-team")).toBeChecked();
+    expect(screen.getByTestId("checkbox-productivity-channel-drive-team")).toBeChecked();
     expect(screen.getByTestId("button-enable-chat-productivity")).toBeDisabled();
     expect(requests.some((request) =>
-      request.method === "GET" && request.path.includes("scope=channel") && request.path.includes("channelId=drive-team"),
+      request.method === "GET" && request.path.includes("scope=shared") &&
+      request.path.includes("includeShared=true") && request.path.includes("channelIds=drive-team"),
     )).toBe(true);
 
     fireEvent.click(screen.getByTestId("checkbox-chat-productivity-notice"));
@@ -144,7 +171,7 @@ describe("ChatProductivityMeter", () => {
 
   it("shows when an assessment has started instead of leaving the user with a queued state", async () => {
     status = { enabled: true, canManage: false, lastRunAt: "2026-11-10T19:55:00.000Z", lastError: null, latest: null };
-    renderMeter({ scope: "shared" });
+    renderMeter();
     fireEvent.click(await screen.findByTestId("button-chat-productivity"));
 
     expect(await screen.findByTestId("status-chat-productivity-empty")).toHaveTextContent(
@@ -168,21 +195,114 @@ describe("ChatProductivityMeter", () => {
         periodEnd: "2026-11-10T20:00:00.000Z",
         createdAt: "2026-11-10T20:00:00.000Z",
       },
+      conversations: [{
+        conversationName: "Drive team",
+        channelId: "drive-team",
+        latest: {
+          conversationName: "Drive team",
+          score: 7,
+          summary: "The team completed a test and agreed on next steps.",
+          activities: [{ activity: "Tested the drivetrain", assessment: "productive" }],
+          breakdown: { projectProgress: 8, planningCoordination: 7, focusDiscipline: 6 },
+          periodStart: "2026-11-10T19:55:00.000Z",
+          periodEnd: "2026-11-10T20:00:00.000Z",
+          createdAt: "2026-11-10T20:00:00.000Z",
+        },
+      }],
     };
-    renderMeter({ scope: "channel", channelId: "drive-team" });
+    renderMeter();
     fireEvent.click(await screen.findByTestId("button-chat-productivity"));
 
     expect(await screen.findByTestId("panel-chat-productivity-details")).toBeInTheDocument();
     expect(screen.getByTestId("status-chat-productivity-score")).toHaveTextContent("7/10");
     expect(screen.getByText("Tested the drivetrain")).toBeInTheDocument();
     expect(screen.getByText("Planning and coordination")).toBeInTheDocument();
+    expect(screen.getByTestId("list-productivity-channel-scores")).toHaveTextContent("Drive team7/10");
     expect(screen.queryByTestId("button-disable-chat-productivity")).not.toBeInTheDocument();
     expect(screen.queryByTestId("button-enable-chat-productivity")).not.toBeInTheDocument();
   });
 
+  it("shows the rounded combined score and the selected conversation-level scores", async () => {
+    status = {
+      enabled: true,
+      canManage: false,
+      lastRunAt: "2026-11-10T20:00:00.000Z",
+      lastError: null,
+      latest: {
+        conversationName: "Selected conversations",
+        score: 6,
+        summary: "Mean score across 2 conversations with an available assessment.",
+        activities: [],
+        breakdown: { projectProgress: 6, planningCoordination: 6, focusDiscipline: 6 },
+        periodStart: "2026-11-10T19:30:00.000Z",
+        periodEnd: "2026-11-10T20:00:00.000Z",
+        createdAt: "2026-11-10T20:00:00.000Z",
+      },
+      conversations: [
+        {
+          conversationName: "Team conversation",
+          channelId: null,
+          latest: {
+            conversationName: "Team conversation",
+            score: 5,
+            summary: "Team score.",
+            activities: [],
+            breakdown: { projectProgress: 5, planningCoordination: 5, focusDiscipline: 5 },
+            periodStart: "2026-11-10T19:30:00.000Z",
+            periodEnd: "2026-11-10T20:00:00.000Z",
+            createdAt: "2026-11-10T20:00:00.000Z",
+          },
+        },
+        {
+          conversationName: "Drive team",
+          channelId: "drive-team",
+          latest: {
+            conversationName: "Drive team",
+            score: 7,
+            summary: "Channel score.",
+            activities: [],
+            breakdown: { projectProgress: 7, planningCoordination: 7, focusDiscipline: 7 },
+            periodStart: "2026-11-10T19:30:00.000Z",
+            periodEnd: "2026-11-10T20:00:00.000Z",
+            createdAt: "2026-11-10T20:00:00.000Z",
+          },
+        },
+      ],
+    };
+    renderMeter();
+    fireEvent.click(await screen.findByTestId("button-chat-productivity"));
+
+    expect(await screen.findByTestId("panel-chat-productivity-details")).toBeInTheDocument();
+    expect(screen.getByTestId("status-chat-productivity-score")).toHaveTextContent("6/10");
+    expect(screen.getByTestId("list-productivity-channel-scores")).toHaveTextContent("Team conversation5/10");
+    expect(screen.getByTestId("list-productivity-channel-scores")).toHaveTextContent("Drive team7/10");
+  });
+
+  it("keeps the empty-selection prompt and theme-aware channel checkboxes usable", async () => {
+    renderMeter();
+    fireEvent.click(await screen.findByTestId("button-chat-productivity"));
+    const teamCheckbox = await screen.findByTestId("checkbox-productivity-conversation-team");
+    let channelCheckbox = screen.getByTestId("checkbox-productivity-channel-drive-team");
+    expect(teamCheckbox.className).toContain("accent-[#16869a]");
+    expect(screen.getByTestId("fieldset-productivity-channels").className).toContain("dark:border-[#355663]");
+
+    fireEvent.click(teamCheckbox);
+    channelCheckbox = await screen.findByTestId("checkbox-productivity-channel-drive-team");
+    fireEvent.click(channelCheckbox);
+
+    expect(await screen.findByTestId("status-productivity-no-selection")).toHaveTextContent(
+      "Select at least one conversation",
+    );
+    expect(screen.getByTestId("select-chat-productivity-range")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("tab-productivity-history"));
+    expect(await screen.findByTestId("status-productivity-history-no-selection")).toHaveTextContent(
+      "Select at least one conversation",
+    );
+  });
+
   it("requests a one-time assessment for the selected range and channel", async () => {
     status = { enabled: true, canManage: false, lastRunAt: null, lastError: null, latest: null };
-    renderMeter({ scope: "channel", channelId: "drive-team" });
+    renderMeter();
     fireEvent.click(await screen.findByTestId("button-chat-productivity"));
 
     const rangeSelect = await screen.findByTestId("select-chat-productivity-range");
@@ -197,17 +317,49 @@ describe("ChatProductivityMeter", () => {
 
     expect(await screen.findByText("Recent range review.")).toBeInTheDocument();
     expect(requests.find((request) => request.method === "POST" && request.path.endsWith("/queue/chat/productivity/review"))?.body).toEqual({
-      scope: "channel",
-      channelId: "drive-team",
+      scope: "shared",
+      includeShared: true,
+      channelIds: ["drive-team"],
       range: "1d",
     });
     expect(screen.getByTestId("panel-chat-productivity-details")).toBeInTheDocument();
   });
 
+  it("uses one channel selection for latest, range, and history requests", async () => {
+    status = { enabled: true, canManage: false, lastRunAt: null, lastError: null, latest: null };
+    renderMeter();
+    fireEvent.click(await screen.findByTestId("button-chat-productivity"));
+    fireEvent.click(await screen.findByTestId("checkbox-productivity-conversation-team"));
+    await screen.findByTestId("checkbox-productivity-channel-drive-team");
+
+    fireEvent.change(screen.getByTestId("select-chat-productivity-range"), {
+      target: { value: "1d" },
+    });
+    await screen.findByText("Recent range review.");
+    expect(requests.find((request) => request.method === "POST")?.body).toEqual({
+      scope: "shared",
+      includeShared: false,
+      channelIds: ["drive-team"],
+      range: "1d",
+    });
+
+    fireEvent.click(screen.getByTestId("tab-productivity-history"));
+    await screen.findByTestId("panel-productivity-history", undefined, { timeout: 15_000 });
+    const historyRequest = requests.find((request) =>
+      request.method === "GET" && request.path.includes("/queue/chat/productivity/history"),
+    );
+    expect(historyRequest?.path).toContain("includeShared=false");
+    expect(historyRequest?.path).toContain("channelIds=drive-team");
+    expect(requests.some((request) =>
+      request.method === "GET" && request.path.includes("/queue/chat/productivity?") &&
+      request.path.includes("includeShared=false") && request.path.includes("channelIds=drive-team"),
+    )).toBe(true);
+  });
+
   it("shows no review when the selected period has no chat messages", async () => {
     rangeReviewHasNoMessages = true;
     status = { enabled: true, canManage: false, lastRunAt: null, lastError: null, latest: null };
-    renderMeter({ scope: "channel", channelId: "drive-team" });
+    renderMeter();
     fireEvent.click(await screen.findByTestId("button-chat-productivity"));
     fireEvent.change(await screen.findByTestId("select-chat-productivity-range"), {
       target: { value: "1d" },
@@ -255,7 +407,7 @@ describe("ChatProductivityMeter", () => {
         { date: "2026-11-11", averageScore: 9, maxScore: 10, reviewCount: 2 },
       ],
     };
-    renderMeter({ scope: "channel", channelId: "drive-team" });
+    renderMeter();
     fireEvent.click(await screen.findByTestId("button-chat-productivity"));
     fireEvent.click(await screen.findByTestId("tab-productivity-history"));
 
@@ -270,14 +422,15 @@ describe("ChatProductivityMeter", () => {
     expect(screen.getByTestId("row-productivity-history-0")).toHaveTextContent("9/10");
     expect(screen.getByTestId("row-productivity-history-1")).toHaveTextContent("Mostly banter about drive tuning.");
     const historyRequest = requests.find((request) => request.method === "GET" && request.path.includes("/queue/chat/productivity/history"));
-    expect(historyRequest?.path).toContain("scope=channel");
-    expect(historyRequest?.path).toContain("channelId=drive-team");
+    expect(historyRequest?.path).toContain("scope=shared");
+    expect(historyRequest?.path).toContain("includeShared=true");
+    expect(historyRequest?.path).toContain("channelIds=drive-team");
     expect(historyRequest?.path).toContain("range=30d");
   });
 
   it("shows the empty state in the history tab when no reviews are retained yet", async () => {
     status = { enabled: true, canManage: false, lastRunAt: null, lastError: null, latest: null };
-    renderMeter({ scope: "shared" });
+    renderMeter();
     fireEvent.click(await screen.findByTestId("button-chat-productivity"));
     fireEvent.click(await screen.findByTestId("tab-productivity-history"));
 
@@ -286,7 +439,7 @@ describe("ChatProductivityMeter", () => {
 
   it("lets a coordinator retry a failed review without changing the opt-in setting", async () => {
     status = { enabled: true, canManage: true, lastRunAt: "2026-11-10T19:55:00.000Z", lastError: "The latest AI review failed. Another review is scheduled.", latest: null };
-    renderMeter({ scope: "shared" });
+    renderMeter();
     fireEvent.click(await screen.findByTestId("button-chat-productivity"));
     expect(await screen.findByTestId("button-retry-chat-productivity")).toBeInTheDocument();
     expect(screen.getByTestId("status-chat-productivity-empty")).toHaveTextContent("There is no usable assessment yet.");

@@ -28,6 +28,7 @@ function createHarness(t, scoredMessages = []) {
     contextQueries: 0,
     modelSettings: 0,
     systemPrompts: [],
+    providerPayloads: [],
   };
 
   const tables = {
@@ -141,21 +142,21 @@ function createHarness(t, scoredMessages = []) {
               calls.systemPrompts.push(
                 request.messages.find((message) => message.role === "system")?.content,
               );
+              calls.providerPayloads.push(JSON.parse(request.messages.find((message) => message.role === "user")?.content ?? "{}"));
+              const keys = request.response_format.json_schema.schema.required;
               return {
                 choices: [{
                   message: {
-                    content: JSON.stringify({
-                      team: {
-                        score: 5,
+                    content: JSON.stringify(Object.fromEntries(keys.map((key) => [key, {
+                        score: key === "team" ? 5 : 7,
                         summary: "Review summary",
                         activities: [{ activity: "Review activity", assessment: "productive" }],
                         breakdown: {
-                          projectProgress: 5,
-                          planningCoordination: 5,
-                          focusDiscipline: 5,
+                          projectProgress: key === "team" ? 5 : 7,
+                          planningCoordination: key === "team" ? 5 : 7,
+                          focusDiscipline: key === "team" ? 5 : 7,
                         },
-                      },
-                    }),
+                      }]))),
                   },
                 }],
               };
@@ -211,6 +212,27 @@ test("selected range returns no assessment when only older context exists", asyn
   assert.equal(calls.snapshots, 0);
   assert.equal(calls.contextQueries, 0);
   assert.equal(calls.modelSettings, 0);
+});
+
+test("selected range assesses only the selected conversations in one request", async (t) => {
+  const calls = createHarness(t, [{
+    message: "We finished the drivetrain test.",
+    createdAt: new Date(),
+  }]);
+  const { reviewChatProductivityRangeForConversations } = await import(
+    `./chatProductivity.ts?selected-conversations-${Date.now()}`
+  );
+
+  const results = await reviewChatProductivityRangeForConversations("team-1", [
+    { scope: "shared", key: "team", name: "Team conversation" },
+    { scope: "channel", key: "drive-team", name: "Drive team" },
+  ], "1h");
+
+  assert.equal(calls.provider, 1);
+  assert.deepEqual(Object.keys(calls.providerPayloads[0].channels).sort(), ["drive-team", "team"]);
+  assert.deepEqual(results.map((result) => result.latest?.score), [5, 7]);
+  assert.deepEqual(results.map((result) => result.latest?.conversationName), ["Team conversation", "Drive team"]);
+  assert.equal(calls.snapshots, 0);
 });
 
 test("scheduled and selected-range reviews use the shared language-aware system prompt", async (t) => {

@@ -13,4 +13,13 @@ scope?: GetChatProductivityScope;
  * Invite-only channel id; the caller must be a member or have chat management permission.
  */
 channelId?: string;
+/**
+ * Include the shared team conversation in the selected set.
+ */
+includeShared?: boolean;
+/**
+ * Comma-separated invite-only channel ids to include. Every channel is checked against the signed-in user's access.
+ * @maxItems 100
+ */
+channelIds?: string[];
 };

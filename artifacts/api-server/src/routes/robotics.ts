@@ -7,8 +7,14 @@ import { activeTeamDatabaseInstance } from "../lib/activeTeamDatabase";
 import { chatRevision } from "../lib/chatRevisions";
 import { assistantMessageCounts } from "../lib/assistantMessageCounts";
 import { getDashboardSummary } from "../lib/roboticsData";
-import { dispatchChatProductivityReviewForTeam, reviewChatProductivityRange } from "../lib/chatProductivity";
+import { dispatchChatProductivityReviewForTeam, reviewChatProductivityRangeForConversations } from "../lib/chatProductivity";
 import { buildProductivityHistory } from "../lib/chatProductivityHistory";
+import { combineProductivitySnapshots } from "../lib/chatProductivityAggregation";
+import {
+  parseProductivityChannelIds,
+  resolveProductivitySelection,
+  type ProductivityConversationDefinition,
+} from "../lib/chatProductivitySelection";
 import { hasPermission } from "@workspace/api-zod";
 import { permissionsForAccount } from "../lib/teamRoles";
 
@@ -6693,6 +6699,39 @@ router.get("/queue/chat/export", requireAdmin, async (req, res): Promise<void> =
   }
 });
 
+function parseOptionalBoolean(value: unknown): boolean | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  return null;
+}
+
+async function resolveProductivityConversations(
+  teamId: string,
+  viewer: ChannelViewer,
+  includeShared: boolean,
+  channelIds: string[],
+): Promise<ProductivityConversationDefinition[] | { error: string; status: number }> {
+  return resolveProductivitySelection(includeShared, channelIds, async (channelId) => {
+    const conversation = await resolveChatConversation("channel", undefined, viewer.displayName, teamId, {
+      channelId,
+      viewer,
+    });
+    if ("error" in conversation) {
+      return {
+        error: conversation.error,
+        status: conversation.error.includes("not a member") ? 403
+          : conversation.error.includes("not found") ? 404
+            : 400,
+      };
+    }
+    if (conversation.scope !== "channel" || !conversation.channelId) {
+      return { error: "Only invite-only channels can be selected for productivity reviews.", status: 400 };
+    }
+    return { channelId: conversation.channelId, name: conversation.channelName ?? "Channel" };
+  });
+}
+
 router.get("/queue/chat/productivity", requireAdmin, async (req, res): Promise<void> => {
   const accountId = authenticatedInterviewerId(req);
   const account = accountId ? await accountById(accountId, req) : undefined;
@@ -6701,48 +6740,68 @@ router.get("/queue/chat/productivity", requireAdmin, async (req, res): Promise<v
   const rawScope = req.query.scope;
   const scope = rawScope === undefined ? "shared" : rawScope;
   const rawChannelId = req.query.channelId;
+  const rawIncludeShared = parseOptionalBoolean(req.query.includeShared);
+  const channelIds = parseProductivityChannelIds(req.query.channelIds);
   if (
     (scope !== "shared" && scope !== "channel") ||
-    (rawChannelId !== undefined && typeof rawChannelId !== "string")
+    (rawChannelId !== undefined && typeof rawChannelId !== "string") ||
+    rawIncludeShared === null ||
+    channelIds === null
   ) {
     res.status(400).json({ error: "Invalid productivity conversation." });
     return;
   }
-  const channelId = typeof rawChannelId === "string" ? rawChannelId : undefined;
   const teamId = await requestTeamId(req);
   const viewer = channelViewerFor(account);
-  const conversation = await resolveChatConversation(scope, undefined, account.displayName, teamId, {
-    channelId,
-    viewer,
-  });
-  if ("error" in conversation) {
-    const status = conversation.error.includes("not a member") ? 403
-      : conversation.error.includes("not found") ? 404
-        : 400;
-    res.status(status).json({ error: conversation.error });
+  const hasSelection = req.query.includeShared !== undefined || req.query.channelIds !== undefined;
+  let conversations: ProductivityConversationDefinition[] | { error: string; status: number };
+  if (hasSelection) {
+    conversations = await resolveProductivityConversations(teamId, viewer, rawIncludeShared === true, channelIds);
+  } else {
+    const conversation = await resolveChatConversation(scope, undefined, account.displayName, teamId, {
+      channelId: typeof rawChannelId === "string" ? rawChannelId : undefined,
+      viewer,
+    });
+    if ("error" in conversation) {
+      const statusCode = conversation.error.includes("not a member") ? 403
+        : conversation.error.includes("not found") ? 404
+          : 400;
+      res.status(statusCode).json({ error: conversation.error });
+      return;
+    }
+    conversations = [{
+      scope: conversation.scope as "shared" | "channel",
+      key: conversation.scope === "shared" ? "team" : conversation.channelId!,
+      name: conversation.scope === "shared" ? "Team conversation" : conversation.channelName ?? "Channel",
+      channelId: conversation.scope === "channel" ? conversation.channelId! : null,
+    }];
+  }
+  if (!Array.isArray(conversations)) {
+    res.status(conversations.status).json({ error: conversations.error });
     return;
   }
   const [settings] = await db.select().from(chatProductivitySettingsTable)
     .where(eq(chatProductivitySettingsTable.teamId, teamId))
     .limit(1);
-  const conversationKey = conversation.scope === "shared" ? "team" : conversation.channelId!;
-  const [latest] = await db.select().from(chatProductivitySnapshotsTable)
-    .where(and(
-      eq(chatProductivitySnapshotsTable.teamId, teamId),
-      eq(chatProductivitySnapshotsTable.conversationScope, conversation.scope),
-      eq(chatProductivitySnapshotsTable.conversationKey, conversationKey),
-    ))
-    .orderBy(desc(chatProductivitySnapshotsTable.createdAt))
-    .limit(1);
+  const channelAssessments = await Promise.all(conversations.map(async (conversation) => {
+    const [latest] = await db.select().from(chatProductivitySnapshotsTable)
+      .where(and(
+        eq(chatProductivitySnapshotsTable.teamId, teamId),
+        eq(chatProductivitySnapshotsTable.conversationScope, conversation.scope),
+        eq(chatProductivitySnapshotsTable.conversationKey, conversation.key),
+        isNotNull(chatProductivitySnapshotsTable.periodStart),
+        isNotNull(chatProductivitySnapshotsTable.periodEnd),
+        lt(chatProductivitySnapshotsTable.periodStart, chatProductivitySnapshotsTable.periodEnd),
+      ))
+      .orderBy(desc(chatProductivitySnapshotsTable.createdAt))
+      .limit(1);
+    return {
+      conversationName: conversation.name,
+      channelId: conversation.channelId,
+      latest: latest ?? null,
+    };
+  }));
   const canManage = await viewerCanManageChat(viewer);
-  const latestForConversation = latest
-    ? {
-      ...latest,
-      conversationName: conversation.scope === "channel"
-        ? conversation.channelName ?? latest.conversationName
-        : "Team conversation",
-    }
-    : null;
   res.json(GetChatProductivityResponse.parse({
     enabled: settings?.enabled ?? false,
     canManage,
@@ -6750,7 +6809,8 @@ router.get("/queue/chat/productivity", requireAdmin, async (req, res): Promise<v
     lastError: settings?.enabled && settings.lastError
       ? "The latest AI review failed. Another review is scheduled."
       : null,
-    latest: latestForConversation,
+    latest: combineProductivitySnapshots(channelAssessments),
+    conversations: channelAssessments,
   }));
 });
 
@@ -6766,6 +6826,8 @@ router.get("/queue/chat/productivity/history", requireAdmin, async (req, res): P
   const rawScope = req.query.scope;
   const scope = rawScope === undefined ? "shared" : rawScope;
   const rawChannelId = req.query.channelId;
+  const rawIncludeShared = parseOptionalBoolean(req.query.includeShared);
+  const channelIds = parseProductivityChannelIds(req.query.channelIds);
   const rawRange = req.query.range;
   const range = rawRange === undefined ? "30d" : rawRange;
   const rawRangeDays = typeof range === "string" ? PRODUCTIVITY_HISTORY_RANGE_DAYS[range] : undefined;
@@ -6782,52 +6844,82 @@ router.get("/queue/chat/productivity/history", requireAdmin, async (req, res): P
   if (
     (scope !== "shared" && scope !== "channel") ||
     (rawChannelId !== undefined && typeof rawChannelId !== "string") ||
+    rawIncludeShared === null ||
+    channelIds === null ||
     rawRangeDays === undefined
   ) {
     res.status(400).json({ error: "Invalid productivity history request." });
     return;
   }
   const validatedRange = range as string;
-  const channelId = typeof rawChannelId === "string" ? rawChannelId : undefined;
   const teamId = await requestTeamId(req);
   const viewer = channelViewerFor(account);
-  const conversation = await resolveChatConversation(scope, undefined, account.displayName, teamId, {
-    channelId,
-    viewer,
-  });
-  if ("error" in conversation) {
-    const status = conversation.error.includes("not a member") ? 403
-      : conversation.error.includes("not found") ? 404
-        : 400;
-    res.status(status).json({ error: conversation.error });
+  const hasSelection = req.query.includeShared !== undefined || req.query.channelIds !== undefined;
+  let conversations: ProductivityConversationDefinition[] | { error: string; status: number };
+  if (hasSelection) {
+    conversations = await resolveProductivityConversations(teamId, viewer, rawIncludeShared === true, channelIds);
+  } else {
+    const conversation = await resolveChatConversation(scope, undefined, account.displayName, teamId, {
+      channelId: typeof rawChannelId === "string" ? rawChannelId : undefined,
+      viewer,
+    });
+    if ("error" in conversation) {
+      const statusCode = conversation.error.includes("not a member") ? 403
+        : conversation.error.includes("not found") ? 404
+          : 400;
+      res.status(statusCode).json({ error: conversation.error });
+      return;
+    }
+    conversations = [{
+      scope: conversation.scope as "shared" | "channel",
+      key: conversation.scope === "shared" ? "team" : conversation.channelId!,
+      name: conversation.scope === "shared" ? "Team conversation" : conversation.channelName ?? "Channel",
+      channelId: conversation.scope === "channel" ? conversation.channelId! : null,
+    }];
+  }
+  if (!Array.isArray(conversations)) {
+    res.status(conversations.status).json({ error: conversations.error });
     return;
   }
-  const conversationKey = conversation.scope === "shared" ? "team" : conversation.channelId!;
   const since = new Date(Date.now() - rawRangeDays * 24 * 60 * 60 * 1000);
-  const rows = await db.select({
+  const selectedPredicates = conversations.map((conversation) => and(
+    eq(chatProductivitySnapshotsTable.conversationScope, conversation.scope),
+    eq(chatProductivitySnapshotsTable.conversationKey, conversation.key),
+  ));
+  const rows = conversations.length ? await db.select({
     score: chatProductivitySnapshotsTable.score,
     summary: chatProductivitySnapshotsTable.summary,
     breakdown: chatProductivitySnapshotsTable.breakdown,
+    conversationName: chatProductivitySnapshotsTable.conversationName,
+    conversationScope: chatProductivitySnapshotsTable.conversationScope,
+    conversationKey: chatProductivitySnapshotsTable.conversationKey,
     periodStart: chatProductivitySnapshotsTable.periodStart,
     periodEnd: chatProductivitySnapshotsTable.periodEnd,
     createdAt: chatProductivitySnapshotsTable.createdAt,
   }).from(chatProductivitySnapshotsTable)
     .where(and(
       eq(chatProductivitySnapshotsTable.teamId, teamId),
-      eq(chatProductivitySnapshotsTable.conversationScope, conversation.scope),
-      eq(chatProductivitySnapshotsTable.conversationKey, conversationKey),
+      or(...selectedPredicates),
       gte(chatProductivitySnapshotsTable.createdAt, since),
       isNotNull(chatProductivitySnapshotsTable.periodStart),
       isNotNull(chatProductivitySnapshotsTable.periodEnd),
       lt(chatProductivitySnapshotsTable.periodStart, chatProductivitySnapshotsTable.periodEnd),
     ))
     .orderBy(asc(chatProductivitySnapshotsTable.createdAt))
-    .limit(MAX_PRODUCTIVITY_HISTORY_ROWS);
+    .limit(MAX_PRODUCTIVITY_HISTORY_ROWS) : [];
 
   // Bucket into the caller's local calendar day so "most productive day"
   // matches what people see on their own clocks; UTC when not provided.
+  const namesByConversationKey = new Map(conversations.map((conversation) => [
+    `${conversation.scope}:${conversation.key}`,
+    conversation.name,
+  ]));
   res.json(GetChatProductivityHistoryResponse.parse(buildProductivityHistory(
-    rows,
+    rows.map((row) => ({
+      ...row,
+      conversationName: namesByConversationKey.get(`${row.conversationScope}:${row.conversationKey}`) ?? row.conversationName,
+      channelId: row.conversationScope === "channel" ? row.conversationKey : null,
+    })),
     validatedRange,
     tzOffsetMinutes,
     MAX_PRODUCTIVITY_HISTORY_POINTS,
@@ -6846,19 +6938,44 @@ router.post("/queue/chat/productivity/review", requireAdmin, async (req, res): P
   }
   const teamId = await requestTeamId(req);
   const viewer = channelViewerFor(account);
-  const conversation = await resolveChatConversation(parsed.data.scope, undefined, account.displayName, teamId, {
-    channelId: parsed.data.channelId,
-    viewer,
-  });
-  if ("error" in conversation) {
-    const status = conversation.error.includes("not a member") ? 403
-      : conversation.error.includes("not found") ? 404
-        : 400;
-    res.status(status).json({ error: conversation.error });
-    return;
+  let conversations: ProductivityConversationDefinition[] | { error: string; status: number };
+  if (parsed.data.includeShared !== undefined || parsed.data.channelIds !== undefined) {
+    const channelIds = parsed.data.channelIds ?? [];
+    if (new Set(channelIds).size !== channelIds.length) {
+      res.status(400).json({ error: "Choose each productivity channel only once." });
+      return;
+    }
+    conversations = await resolveProductivityConversations(
+      teamId,
+      viewer,
+      parsed.data.includeShared === true,
+      channelIds,
+    );
+  } else {
+    const conversation = await resolveChatConversation(parsed.data.scope, undefined, account.displayName, teamId, {
+      channelId: parsed.data.channelId,
+      viewer,
+    });
+    if ("error" in conversation) {
+      const statusCode = conversation.error.includes("not a member") ? 403
+        : conversation.error.includes("not found") ? 404
+          : 400;
+      res.status(statusCode).json({ error: conversation.error });
+      return;
+    }
+    if (conversation.scope !== "shared" && conversation.scope !== "channel") {
+      res.status(400).json({ error: "Only shared and invite-only conversations have productivity reviews." });
+      return;
+    }
+    conversations = [{
+      scope: conversation.scope,
+      key: conversation.scope === "shared" ? "team" : conversation.channelId!,
+      name: conversation.scope === "shared" ? "Team conversation" : conversation.channelName ?? "Channel",
+      channelId: conversation.scope === "channel" ? conversation.channelId! : null,
+    }];
   }
-  if (conversation.scope !== "shared" && conversation.scope !== "channel") {
-    res.status(400).json({ error: "Only shared and invite-only conversations have productivity reviews." });
+  if (!Array.isArray(conversations)) {
+    res.status(conversations.status).json({ error: conversations.error });
     return;
   }
 
@@ -6870,18 +6987,11 @@ router.post("/queue/chat/productivity/review", requireAdmin, async (req, res): P
     return;
   }
 
-  const definition = {
-    scope: conversation.scope,
-    key: conversation.scope === "shared" ? "team" : conversation.channelId!,
-    name: conversation.scope === "shared" ? "Team conversation" : conversation.channelName ?? "Channel",
-  };
-  let latest;
+  let assessments: Awaited<ReturnType<typeof reviewChatProductivityRangeForConversations>>;
   try {
-    latest = await reviewChatProductivityRange(
+    assessments = await reviewChatProductivityRangeForConversations(
       teamId,
-      definition.scope,
-      definition.key,
-      definition.name,
+      conversations.map(({ scope, key, name }) => ({ scope, key, name })),
       parsed.data.range,
     );
   } catch (error) {
@@ -6899,7 +7009,16 @@ router.post("/queue/chat/productivity/review", requireAdmin, async (req, res): P
     canManage: await viewerCanManageChat(viewer),
     lastRunAt: settings.lastRunAt?.toISOString() ?? null,
     lastError: null,
-    latest,
+    latest: combineProductivitySnapshots(assessments.map(({ definition, latest }) => ({
+      conversationName: definition.name,
+      channelId: definition.scope === "channel" ? definition.key : null,
+      latest,
+    }))),
+    conversations: assessments.map(({ definition, latest }) => ({
+      conversationName: definition.name,
+      channelId: definition.scope === "channel" ? definition.key : null,
+      latest,
+    })),
   }));
 });
 

@@ -2233,7 +2233,7 @@ paths:
     get:
       operationId: getChatProductivity
       tags: [queue]
-      summary: Get the AI productivity assessment for a shared conversation
+      summary: Get combined AI productivity assessments for selected conversations
       parameters:
         - name: scope
           in: query
@@ -2248,6 +2248,22 @@ paths:
           schema:
             type: string
           description: Invite-only channel id; the caller must be a member or have chat management permission.
+        - name: includeShared
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: Include the shared team conversation in the selected set.
+        - name: channelIds
+          in: query
+          required: false
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 100
+            items: { type: string }
+          description: Comma-separated invite-only channel ids to include. Every channel is checked against the signed-in user's access.
       responses:
         "200":
           description: Current team-wide setting and the latest assessment for this conversation
@@ -2259,10 +2275,11 @@ paths:
     get:
       operationId: getChatProductivityHistory
       tags: [queue]
-      summary: List retained automatic productivity reviews for a conversation
+      summary: List retained automatic productivity reviews for selected conversations
       description: >-
-        Automatic reviews are retained as history. Returns slim review points and
-        per-day averages for the selected range. On-demand range reviews are not stored.
+        Automatic reviews are retained as history. Only the selected, authorized
+        conversations contribute to the review list and per-day averages.
+        On-demand range reviews are not stored.
       parameters:
         - name: scope
           in: query
@@ -2277,6 +2294,22 @@ paths:
           schema:
             type: string
           description: Invite-only channel id; the caller must be a member or have chat management permission.
+        - name: includeShared
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: Include the shared team conversation in the selected set.
+        - name: channelIds
+          in: query
+          required: false
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 100
+            items: { type: string }
+          description: Comma-separated invite-only channel ids to include. Every channel is checked against the signed-in user's access.
         - name: range
           in: query
           required: false
@@ -2303,7 +2336,7 @@ paths:
     post:
       operationId: reviewChatProductivityRange
       tags: [queue]
-      summary: Re-assess chat productivity over a selected time range
+      summary: Re-assess selected conversations over a time range
       requestBody:
         required: true
         content:
@@ -2313,9 +2346,10 @@ paths:
       responses:
         "200":
           description: >-
-            One-time assessment for the selected conversation and time range.
-            The latest field is null and no assessment is generated when no
-            chat messages were sent during the selected range.
+            One-time assessment across the selected conversations and time range.
+            The combined latest field is null when no selected conversation has
+            messages in the scored range; conversations without messages are
+            returned with a null individual assessment.
           content:
             application/json:
               schema:
@@ -10085,6 +10119,10 @@ components:
       type: object
       required: [score, summary, breakdown, periodStart, periodEnd, createdAt]
       properties:
+        conversationName:
+          type: string
+        channelId:
+          type: ["string", "null"]
         score:
           type: integer
           minimum: 0
@@ -10176,7 +10214,7 @@ components:
           format: date-time
     ChatProductivityStatus:
       type: object
-      required: [enabled, canManage, lastRunAt, lastError, latest]
+      required: [enabled, canManage, lastRunAt, lastError, latest, conversations]
       properties:
         enabled:
           type: boolean
@@ -10186,6 +10224,23 @@ components:
           type: ["string", "null"]
           format: date-time
         lastError:
+          type: ["string", "null"]
+        latest:
+          anyOf:
+            - $ref: "#/components/schemas/ChatProductivitySnapshot"
+            - type: "null"
+        conversations:
+          type: array
+          maxItems: 101
+          items:
+            $ref: "#/components/schemas/ChatProductivityConversation"
+    ChatProductivityConversation:
+      type: object
+      required: [conversationName, channelId, latest]
+      properties:
+        conversationName:
+          type: string
+        channelId:
           type: ["string", "null"]
         latest:
           anyOf:
@@ -10201,6 +10256,14 @@ components:
         channelId:
           type: string
           description: Invite-only channel id; the caller must be a member or have chat management permission.
+        includeShared:
+          type: boolean
+          description: Include the shared team conversation in this selected set.
+        channelIds:
+          type: array
+          maxItems: 100
+          items: { type: string }
+          description: Invite-only channels to assess. Every channel is checked against the signed-in user's access.
         range:
           type: string
           enum: [1h, 1d, 3d, 5d, 7d, 30d]

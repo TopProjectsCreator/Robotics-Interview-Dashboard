@@ -2686,13 +2686,18 @@ export const SendChatMultimessageResponse = zod.object({
 
 
 /**
- * @summary Get the AI productivity assessment for a shared conversation
+ * @summary Get combined AI productivity assessments for selected conversations
  */
 export const getChatProductivityQueryScopeDefault = `shared`;
+export const getChatProductivityQueryChannelIdsMax = 100;
+
+
 
 export const GetChatProductivityQueryParams = zod.object({
   "scope": zod.enum(['shared', 'channel']).default(getChatProductivityQueryScopeDefault),
-  "channelId": zod.coerce.string().optional().describe('Invite-only channel id; the caller must be a member or have chat management permission.')
+  "channelId": zod.coerce.string().optional().describe('Invite-only channel id; the caller must be a member or have chat management permission.'),
+  "includeShared": zod.coerce.boolean().optional().describe('Include the shared team conversation in the selected set.'),
+  "channelIds": zod.array(zod.coerce.string()).max(getChatProductivityQueryChannelIdsMax).optional().describe('Comma-separated invite-only channel ids to include. Every channel is checked against the signed-in user\'s access.')
 })
 
 export const getChatProductivityResponseLatestOneScoreMin = 0;
@@ -2706,6 +2711,20 @@ export const getChatProductivityResponseLatestOneBreakdownPlanningCoordinationMa
 
 export const getChatProductivityResponseLatestOneBreakdownFocusDisciplineMin = 0;
 export const getChatProductivityResponseLatestOneBreakdownFocusDisciplineMax = 10;
+
+export const getChatProductivityResponseConversationsItemLatestOneScoreMin = 0;
+export const getChatProductivityResponseConversationsItemLatestOneScoreMax = 10;
+
+export const getChatProductivityResponseConversationsItemLatestOneBreakdownProjectProgressMin = 0;
+export const getChatProductivityResponseConversationsItemLatestOneBreakdownProjectProgressMax = 10;
+
+export const getChatProductivityResponseConversationsItemLatestOneBreakdownPlanningCoordinationMin = 0;
+export const getChatProductivityResponseConversationsItemLatestOneBreakdownPlanningCoordinationMax = 10;
+
+export const getChatProductivityResponseConversationsItemLatestOneBreakdownFocusDisciplineMin = 0;
+export const getChatProductivityResponseConversationsItemLatestOneBreakdownFocusDisciplineMax = 10;
+
+export const getChatProductivityResponseConversationsMax = 101;
 
 
 
@@ -2730,15 +2749,38 @@ export const GetChatProductivityResponse = zod.object({
   "periodStart": zod.coerce.date().nullable(),
   "periodEnd": zod.coerce.date().nullable(),
   "createdAt": zod.coerce.date()
+}),zod.null()]),
+  "conversations": zod.array(zod.object({
+  "conversationName": zod.string(),
+  "channelId": zod.string().nullable(),
+  "latest": zod.union([zod.object({
+  "conversationName": zod.string(),
+  "score": zod.number().int().min(getChatProductivityResponseConversationsItemLatestOneScoreMin).max(getChatProductivityResponseConversationsItemLatestOneScoreMax),
+  "summary": zod.string(),
+  "activities": zod.array(zod.object({
+  "activity": zod.string(),
+  "assessment": zod.enum(['productive', 'low_value', 'potentially_useful', 'no_recorded_progress'])
+})),
+  "breakdown": zod.object({
+  "projectProgress": zod.number().int().min(getChatProductivityResponseConversationsItemLatestOneBreakdownProjectProgressMin).max(getChatProductivityResponseConversationsItemLatestOneBreakdownProjectProgressMax),
+  "planningCoordination": zod.number().int().min(getChatProductivityResponseConversationsItemLatestOneBreakdownPlanningCoordinationMin).max(getChatProductivityResponseConversationsItemLatestOneBreakdownPlanningCoordinationMax),
+  "focusDiscipline": zod.number().int().min(getChatProductivityResponseConversationsItemLatestOneBreakdownFocusDisciplineMin).max(getChatProductivityResponseConversationsItemLatestOneBreakdownFocusDisciplineMax)
+}),
+  "periodStart": zod.coerce.date().nullable(),
+  "periodEnd": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date()
 }),zod.null()])
+})).max(getChatProductivityResponseConversationsMax)
 })
 
 
 /**
- * Automatic reviews are retained as history. Returns slim review points and per-day averages for the selected range. On-demand range reviews are not stored.
- * @summary List retained automatic productivity reviews for a conversation
+ * Automatic reviews are retained as history. Only the selected, authorized conversations contribute to the review list and per-day averages. On-demand range reviews are not stored.
+ * @summary List retained automatic productivity reviews for selected conversations
  */
 export const getChatProductivityHistoryQueryScopeDefault = `shared`;
+export const getChatProductivityHistoryQueryChannelIdsMax = 100;
+
 export const getChatProductivityHistoryQueryRangeDefault = `30d`;
 export const getChatProductivityHistoryQueryTzOffsetMinutesMin = -840;
 export const getChatProductivityHistoryQueryTzOffsetMinutesMax = 840;
@@ -2748,6 +2790,8 @@ export const getChatProductivityHistoryQueryTzOffsetMinutesMax = 840;
 export const GetChatProductivityHistoryQueryParams = zod.object({
   "scope": zod.enum(['shared', 'channel']).default(getChatProductivityHistoryQueryScopeDefault),
   "channelId": zod.coerce.string().optional().describe('Invite-only channel id; the caller must be a member or have chat management permission.'),
+  "includeShared": zod.coerce.boolean().optional().describe('Include the shared team conversation in the selected set.'),
+  "channelIds": zod.array(zod.coerce.string()).max(getChatProductivityHistoryQueryChannelIdsMax).optional().describe('Comma-separated invite-only channel ids to include. Every channel is checked against the signed-in user\'s access.'),
   "range": zod.enum(['7d', '30d', '90d']).default(getChatProductivityHistoryQueryRangeDefault),
   "tzOffsetMinutes": zod.coerce.number().int().min(getChatProductivityHistoryQueryTzOffsetMinutesMin).max(getChatProductivityHistoryQueryTzOffsetMinutesMax).optional().describe('Browser timezone offset in minutes (`Date.getTimezoneOffset()`). Used to bucket reviews into local calendar days; defaults to UTC.')
 })
@@ -2783,6 +2827,8 @@ export const GetChatProductivityHistoryResponse = zod.object({
   "reviewCount": zod.number().int().min(getChatProductivityHistoryResponseReviewCountMin).describe('Every retained review in the range, including ones not included in `points` when truncated'),
   "truncated": zod.boolean().describe('True when the range held more than 1500 reviews; `points` then contains only the newest 1500. `daily` always covers the whole range.'),
   "points": zod.array(zod.object({
+  "conversationName": zod.string().optional(),
+  "channelId": zod.string().nullish(),
   "score": zod.number().int().min(getChatProductivityHistoryResponsePointsItemScoreMin).max(getChatProductivityHistoryResponsePointsItemScoreMax),
   "summary": zod.string(),
   "breakdown": zod.object({
@@ -2804,11 +2850,17 @@ export const GetChatProductivityHistoryResponse = zod.object({
 
 
 /**
- * @summary Re-assess chat productivity over a selected time range
+ * @summary Re-assess selected conversations over a time range
  */
+export const reviewChatProductivityRangeBodyChannelIdsMax = 100;
+
+
+
 export const ReviewChatProductivityRangeBody = zod.object({
   "scope": zod.enum(['shared', 'channel']),
   "channelId": zod.string().optional().describe('Invite-only channel id; the caller must be a member or have chat management permission.'),
+  "includeShared": zod.boolean().optional().describe('Include the shared team conversation in this selected set.'),
+  "channelIds": zod.array(zod.string()).max(reviewChatProductivityRangeBodyChannelIdsMax).optional().describe('Invite-only channels to assess. Every channel is checked against the signed-in user\'s access.'),
   "range": zod.enum(['1h', '1d', '3d', '5d', '7d', '30d'])
 })
 
@@ -2823,6 +2875,20 @@ export const reviewChatProductivityRangeResponseLatestOneBreakdownPlanningCoordi
 
 export const reviewChatProductivityRangeResponseLatestOneBreakdownFocusDisciplineMin = 0;
 export const reviewChatProductivityRangeResponseLatestOneBreakdownFocusDisciplineMax = 10;
+
+export const reviewChatProductivityRangeResponseConversationsItemLatestOneScoreMin = 0;
+export const reviewChatProductivityRangeResponseConversationsItemLatestOneScoreMax = 10;
+
+export const reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownProjectProgressMin = 0;
+export const reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownProjectProgressMax = 10;
+
+export const reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownPlanningCoordinationMin = 0;
+export const reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownPlanningCoordinationMax = 10;
+
+export const reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownFocusDisciplineMin = 0;
+export const reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownFocusDisciplineMax = 10;
+
+export const reviewChatProductivityRangeResponseConversationsMax = 101;
 
 
 
@@ -2847,7 +2913,28 @@ export const ReviewChatProductivityRangeResponse = zod.object({
   "periodStart": zod.coerce.date().nullable(),
   "periodEnd": zod.coerce.date().nullable(),
   "createdAt": zod.coerce.date()
+}),zod.null()]),
+  "conversations": zod.array(zod.object({
+  "conversationName": zod.string(),
+  "channelId": zod.string().nullable(),
+  "latest": zod.union([zod.object({
+  "conversationName": zod.string(),
+  "score": zod.number().int().min(reviewChatProductivityRangeResponseConversationsItemLatestOneScoreMin).max(reviewChatProductivityRangeResponseConversationsItemLatestOneScoreMax),
+  "summary": zod.string(),
+  "activities": zod.array(zod.object({
+  "activity": zod.string(),
+  "assessment": zod.enum(['productive', 'low_value', 'potentially_useful', 'no_recorded_progress'])
+})),
+  "breakdown": zod.object({
+  "projectProgress": zod.number().int().min(reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownProjectProgressMin).max(reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownProjectProgressMax),
+  "planningCoordination": zod.number().int().min(reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownPlanningCoordinationMin).max(reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownPlanningCoordinationMax),
+  "focusDiscipline": zod.number().int().min(reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownFocusDisciplineMin).max(reviewChatProductivityRangeResponseConversationsItemLatestOneBreakdownFocusDisciplineMax)
+}),
+  "periodStart": zod.coerce.date().nullable(),
+  "periodEnd": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date()
 }),zod.null()])
+})).max(reviewChatProductivityRangeResponseConversationsMax)
 })
 
 
