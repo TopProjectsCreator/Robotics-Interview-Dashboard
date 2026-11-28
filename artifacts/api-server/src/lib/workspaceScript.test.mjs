@@ -34,7 +34,7 @@ test("enforces max tool calls", async () => {
 });
 
 test("rejects scripts that exceed the size limit", async () => {
-  await assert.rejects(() => runWorkspaceScript("x".repeat(8001), async () => ({ content: "{}", detail: "x" }), []), /exceeds 8000 characters/);
+  await assert.rejects(() => runWorkspaceScript("x".repeat(32001), async () => ({ content: "{}", detail: "x" }), []), /exceeds 32000 characters/);
 });
 
 test("rejects empty scripts", async () => {
@@ -59,4 +59,35 @@ test("rejects non-serializable results", async () => {
     () => runWorkspaceScript("return () => 1;", async () => ({ content: "{}", detail: "x" }), []),
     /JSON-serializable/,
   );
+});
+
+test("print-only scripts return their captured output", async () => {
+  const result = await runWorkspaceScript(
+    "print('first'); console.log({ ok: true });",
+    async () => ({ content: "{}", detail: "ok" }),
+    [],
+  );
+  assert.deepEqual(result.result, ['first', '{"ok":true}']);
+});
+
+test("catalog must be returned to reach the model", async () => {
+  const catalog = [{ name: "a_tool", description: "does A" }];
+  const nothing = await runWorkspaceScript("tools.catalog();", async () => ({ content: "{}", detail: "ok" }), catalog);
+  assert.equal(nothing.result, null);
+  const returned = await runWorkspaceScript("return tools.catalog();", async () => ({ content: "{}", detail: "ok" }), catalog);
+  assert.deepEqual(returned.result, ["a_tool"]);
+});
+
+test("unawaited tool calls in returned values are resolved", async () => {
+  const catalog = [{ name: "echo", description: "echo args" }];
+  const runner = async (tool, args) => ({ content: JSON.stringify({ tool, args }), detail: `called ${tool}` });
+  const result = await runWorkspaceScript("return { a: tools.echo({ x: 1 }) };", runner, catalog);
+  assert.deepEqual(result.result, { a: { tool: "echo", args: { x: 1 } } });
+  assert.equal(result.calls.length, 1);
+});
+
+test("catalogMarkdown returns ready-to-paste tool documentation", async () => {
+  const catalog = [{ name: "a_tool", description: "does A" }];
+  const result = await runWorkspaceScript("return tools.catalogMarkdown();", async () => ({ content: "{}", detail: "ok" }), catalog);
+  assert.match(result.result, /- `a_tool` — does A/);
 });
