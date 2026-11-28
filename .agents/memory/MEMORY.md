@@ -120,3 +120,4 @@
 - [Porting the v1 OpenCode GitHub agent to v2](opencode-v2-github-port-gh-token.md) — pass GH_TOKEN so the agent can create issues/PRs, and avoid duplicate PRs from the dirty check.
 - [Railway cutover and prod fixes](railway-cutover-and-prod-fixes.md) — prod on Railway PG; DM/send/migration fixes deployed; push via token URL.
 - [Breached password override](breached-password-override.md) — exposed passwords need four risk dialogs + typed phrase; confirmLowExposure API flag.
+- [Primary data merged into Railway](primary-data-migrated-union.md) — union of both projects: 6,980 messages; dblink merge; snapshots kept.
