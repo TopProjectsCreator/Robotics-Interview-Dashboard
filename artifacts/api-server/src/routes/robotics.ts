@@ -293,6 +293,11 @@ import {
   runAssistantArtifactTool,
 } from "../lib/assistantArtifactTools";
 import {
+  ASSISTANT_FEATURE_TOOL_NAMES,
+  featureToolDeclarations,
+  runAssistantFeatureTool,
+} from "../lib/assistantFeatureTools";
+import {
   ASSISTANT_PARTS_TOOLS,
   ASSISTANT_PARTS_TOOL_NAMES,
   runAssistantPartsTool,
@@ -2056,7 +2061,7 @@ const ASSISTANT_SET_MODEL_TOOL = {
   },
 };
 
-const ASSISTANT_TOOLS = [
+const CORE_ASSISTANT_TOOLS = [
   ASSISTANT_SET_MODEL_TOOL,
   ASSISTANT_MCP_CONNECTION_REQUEST_TOOL,
   ASSISTANT_IMAGE_TOOL,
@@ -2091,6 +2096,22 @@ const ASSISTANT_TOOLS = [
   ...ASSISTANT_PARTS_TOOLS,
   ...ASSISTANT_WORKSPACE_TOOLS,
 ];
+
+// Feature tools are generated one-per-endpoint from the OpenAPI spec. Names
+// that already have a purpose-built tool are skipped so the model never sees
+// two declarations for the same action.
+const RESERVED_ASSISTANT_TOOL_NAMES = new Set([
+  ...CORE_ASSISTANT_TOOLS.map((tool) => tool.function.name),
+  ...ASSISTANT_ARTIFACT_TOOL_NAMES,
+  ...ASSISTANT_PARTS_TOOL_NAMES,
+  ...ASSISTANT_WORKSPACE_TOOL_NAMES,
+  ASSISTANT_GITHUB_REPOSITORY_TOOL_NAME,
+  ASSISTANT_MCP_CONNECTION_REQUEST_TOOL.function.name,
+]);
+const FEATURE_TOOL_DECLARATIONS = featureToolDeclarations().filter(
+  (tool) => !RESERVED_ASSISTANT_TOOL_NAMES.has(tool.function.name),
+);
+const ASSISTANT_TOOLS = [...CORE_ASSISTANT_TOOLS, ...FEATURE_TOOL_DECLARATIONS];
 
 const ALL_ASSISTANT_TOOL_NAMES = new Set(
   [...ASSISTANT_TOOLS.map((tool) => tool.function.name), ASSISTANT_GITHUB_REPOSITORY_TOOL_NAME],
@@ -2403,6 +2424,7 @@ function parsePseudoToolCalls(text: string, enableChatMiniTools = false): Assist
        && !ASSISTANT_PARTS_TOOL_NAMES.has(name)
        && !ASSISTANT_ARTIFACT_TOOL_NAMES.has(name)
        && !ASSISTANT_WORKSPACE_TOOL_NAMES.has(name)
+       && !ASSISTANT_FEATURE_TOOL_NAMES.has(name)
         && !CUSTOM_WORKSPACE_TOOL_NAME_PATTERN.test(name)
     )
       continue;
@@ -2453,6 +2475,7 @@ function parsePseudoToolCalls(text: string, enableChatMiniTools = false): Assist
        && !ASSISTANT_PARTS_TOOL_NAMES.has(name)
        && !ASSISTANT_ARTIFACT_TOOL_NAMES.has(name)
        && !ASSISTANT_WORKSPACE_TOOL_NAMES.has(name)
+       && !ASSISTANT_FEATURE_TOOL_NAMES.has(name)
         && !CUSTOM_WORKSPACE_TOOL_NAME_PATTERN.test(name)
     )
       continue;
@@ -2616,6 +2639,7 @@ async function runAssistantTools(
       !ASSISTANT_PARTS_TOOL_NAMES.has(name ?? "") &&
       !ASSISTANT_ARTIFACT_TOOL_NAMES.has(name ?? "") &&
        !ASSISTANT_WORKSPACE_TOOL_NAMES.has(name ?? "") &&
+      !ASSISTANT_FEATURE_TOOL_NAMES.has(name ?? "") &&
        !CUSTOM_WORKSPACE_TOOL_NAME_PATTERN.test(name ?? "")
     )
       continue;
@@ -3489,6 +3513,32 @@ async function runAssistantTools(
       outgoingCalls.push({ id: call.id, type: "function", function: { name, arguments: call.function.arguments } });
       toolMessages.push({ role: "tool", content: result.content, tool_call_id: call.id });
       if (result.activity) activities.push(result.activity as AssistantActivity);
+    } else if (ASSISTANT_FEATURE_TOOL_NAMES.has(name ?? "")) {
+      // One concrete tool per dashboard endpoint. The session is minted from
+      // the verified tool account so the route's own role/team gates decide
+      // whether the action is allowed.
+      const result = await runAssistantFeatureTool(name ?? "", args, async (request) => {
+        const accountId = viewer?.id;
+        if (!accountId) {
+          return { status: 403, contentType: "application/json", text: JSON.stringify({ error: "No signed-in account" }) };
+        }
+        const port = Number.parseInt(process.env.PORT || "5000", 10);
+        const token = createInterviewerSession(accountId, dbRuntime.currentInstance());
+        const url = new URL(`http://127.0.0.1:${port}/api${request.path}`);
+        for (const [key, value] of Object.entries(request.query)) url.searchParams.set(key, value);
+        const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+        const init: RequestInit = { method: request.method, headers, signal: AbortSignal.timeout(25_000) };
+        if (request.body !== undefined && request.method !== "GET") {
+          headers["Content-Type"] = "application/json";
+          init.body = JSON.stringify(request.body);
+        }
+        const response = await fetch(url, init);
+        const text = await response.text();
+        return { status: response.status, contentType: response.headers.get("content-type") ?? "", text };
+      }, { displayName: requesterDisplayName });
+      outgoingCalls.push({ id: call.id, type: "function", function: { name, arguments: call.function.arguments } });
+      toolMessages.push({ role: "tool", content: result.content, tool_call_id: call.id });
+      activities.push(result.activity as AssistantActivity);
     } else if (name && CUSTOM_WORKSPACE_TOOL_NAME_PATTERN.test(name)) {
       let result: Awaited<ReturnType<typeof runAssistantCustomWorkspaceTool>>;
       try {

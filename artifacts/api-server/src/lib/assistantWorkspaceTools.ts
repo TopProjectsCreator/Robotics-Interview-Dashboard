@@ -644,7 +644,12 @@ export const ASSISTANT_SCRIPT_EXCLUDED_TOOLS = new Set([
  * script may call, with its argument schema.
  */
 export function buildExecuteToolsDescription(catalog: AssistantScriptToolEntry[]): string {
+  // A full catalog can now be several hundred tools. In that case listing
+  // every argument schema inline would defeat the point of scripted mode;
+  // tools.catalog() and tools.help(name) provide the details on demand.
+  const verbose = catalog.length <= 80;
   const lines = catalog.map((entry) => {
+    if (!verbose) return `- ${entry.name}`;
     const parameters = entry.parameters
       ? JSON.stringify(entry.parameters).slice(0, 1200)
       : "no arguments";
@@ -653,10 +658,11 @@ export function buildExecuteToolsDescription(catalog: AssistantScriptToolEntry[]
   return [
     "Run a JavaScript script that calls other assistant tools through `tools.<toolName>(args)`, so many tool calls cost one model turn instead of many.",
     "The script body may use `await` and `return` (return a JSON-serializable value). Use `tools.catalog()` to list callable tools and `tools.help(name)` for one tool's signature.",
+    verbose ? "" : "Call tools.catalog() for argument schemas and tools.help(name) before calling a tool you have not used in this conversation.",
     "Do not call execute_workspace_tools from inside a script.",
     "Callable tools:",
     ...lines,
-  ].join("\n");
+  ].filter(Boolean).join("\n");
 }
 
 type ToolContext = {

@@ -57,7 +57,25 @@ export const ASSISTANT_ARTIFACT_TOOL_NAMES = new Set([
   "edit_document",
   "edit_spreadsheet",
   "edit_calendar",
+  "edit_board_checklist",
+  "add_board_card_comment",
+  "add_board_card_link",
 ]);
+
+const checklistSchema = {
+  type: "array",
+  maxItems: 100,
+  description: "Subtasks. Preserve the id of each existing subtask; new subtasks need an id (any short unique string) and a title.",
+  items: {
+    type: "object",
+    properties: {
+      id: { type: "string", minLength: 1, maxLength: 80 },
+      title: { type: "string", minLength: 1, maxLength: 200 },
+      completed: { type: "boolean" },
+    },
+    required: ["id", "title"],
+  },
+};
 
 const boardOperationSchema = {
   type: "object",
@@ -81,6 +99,7 @@ const boardOperationSchema = {
         startDate: { type: ["string", "null"], format: "date" },
         dueDate: { type: ["string", "null"], format: "date" },
         labels: { type: "array", maxItems: 12, items: { type: "string", maxLength: 40 } },
+        checklist: checklistSchema,
       },
       required: ["title"],
     },
@@ -95,6 +114,7 @@ const boardOperationSchema = {
         startDate: { type: ["string", "null"], format: "date" },
         dueDate: { type: ["string", "null"], format: "date" },
         labels: { type: "array", maxItems: 12, items: { type: "string", maxLength: 40 } },
+        checklist: checklistSchema,
       },
     },
     cardIds: { type: "array", items: { type: "string" }, maxItems: 500 },
@@ -185,6 +205,7 @@ export const ASSISTANT_ARTIFACT_TOOLS = [
           limit: { type: "integer", minimum: 1, maximum: 50 },
           columnOffset: { type: "integer", minimum: 0 },
           columnLimit: { type: "integer", minimum: 1, maximum: 40 },
+          includeDetails: { type: "boolean", description: "For Boards, return full card descriptions plus subtasks, comments, attachments, and covers. Use before editing subtasks or posting comments." },
         },
         required: ["artifactId"],
       },
@@ -315,6 +336,58 @@ export const ASSISTANT_ARTIFACT_TOOLS = [
           operation: boardOperationSchema,
         },
         required: ["boardId", "operation"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "edit_board_checklist",
+      description: "Add, update (toggle/rename), or remove a subtask on a card of an accessible task Board. Read the board first (with includeDetails=true) to get the card id and existing subtask ids. Use this for subtasks/checklists; do not overwrite an entire checklist through edit_board unless you have read it first.",
+      parameters: {
+        type: "object",
+        properties: {
+          boardId: { type: "string" },
+          cardId: { type: "string", description: "Card id from read_collaboration_artifact." },
+          operation: { type: "string", enum: ["add", "update", "remove"] },
+          itemId: { type: "string", description: "Subtask id to update or remove (from a board read)." },
+          title: { type: "string", minLength: 1, maxLength: 200, description: "Subtask title for add, or replacement title for update." },
+          completed: { type: "boolean", description: "Completion state for add or update." },
+        },
+        required: ["boardId", "cardId", "operation"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "add_board_card_comment",
+      description: "Post a comment on a card of an accessible task Board. Use for status notes, handoffs, and decisions. The comment is attributed to the AI assistant and recorded in the card activity.",
+      parameters: {
+        type: "object",
+        properties: {
+          boardId: { type: "string" },
+          cardId: { type: "string", description: "Card id from read_collaboration_artifact." },
+          text: { type: "string", minLength: 1, maxLength: 4000 },
+        },
+        required: ["boardId", "cardId", "text"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "add_board_card_link",
+      description: "Attach a web link to a card of an accessible task Board (e.g. a spec, pull request, or document URL). Only http/https links up to 2048 characters are accepted; file uploads are not supported here.",
+      parameters: {
+        type: "object",
+        properties: {
+          boardId: { type: "string" },
+          cardId: { type: "string", description: "Card id from read_collaboration_artifact." },
+          label: { type: "string", minLength: 1, maxLength: 120 },
+          url: { type: "string", maxLength: 2048, description: "Full http/https URL." },
+        },
+        required: ["boardId", "cardId", "label", "url"],
       },
     },
   },
@@ -494,10 +567,11 @@ function boardReadView(
     ].some((value) => value.toLowerCase().includes(query)));
   const offset = safeNumber(args.offset, 0, 0, cards.length);
   const limit = safeNumber(args.limit, 40, 1, 50);
+  const includeDetails = args.includeDetails === true;
   const slice = cards.slice(offset, offset + limit).map((card) => ({
     id: card.id,
     title: card.title,
-    description: card.description.slice(0, 400),
+    description: includeDetails ? card.description : card.description.slice(0, 400),
     columnId: card.columnId,
     column: data.columns.find((column) => column.id === card.columnId)?.title ?? "",
     priority: card.priority,
@@ -505,6 +579,12 @@ function boardReadView(
     startDate: card.startDate?.toISOString().slice(0, 10) ?? null,
     dueDate: card.dueDate?.toISOString().slice(0, 10) ?? null,
     labels: card.labels,
+    checklist: card.checklist ?? [],
+    ...(includeDetails ? {
+      comments: card.comments ?? [],
+      attachments: card.attachments ?? [],
+      cover: card.cover ?? null,
+    } : {}),
   }));
   const result = {
     ok: true,
@@ -748,6 +828,156 @@ function parseSpreadsheetEdits(value: unknown): { edits?: SpreadsheetAssistantEd
     edits.appendColumns = input.appendColumns as { values: string[] }[];
   }
   return { edits };
+}
+
+type BoardMutation = {
+  ok: boolean;
+  error?: string;
+  title?: string;
+  detail?: string;
+};
+
+/** Shared transactional board editor for the focused board tools. */
+async function mutateBoard(
+  boardId: string,
+  canAccess: ArtifactAccessCheck,
+  teamId: string | null | undefined,
+  mutate: (data: NonNullable<ReturnType<typeof parseBoardData>>, now: Date) => { ok: true; detail?: string } | { ok: false; error: string },
+): Promise<BoardMutation> {
+  const team = teamId?.trim() ? teamId : DEFAULT_TEAM_ID;
+  const result = await db.transaction(async (tx) => {
+    const [row] = await tx.select().from(interviewWhiteboardsTable)
+      .where(and(eq(interviewWhiteboardsTable.id, boardId), teamFilter(interviewWhiteboardsTable.teamId, team)))
+      .limit(1)
+      .for("update");
+    const accessible = await canAccess(row);
+    if (!row || !accessible || kindForRow(row) !== "board") {
+      return { ok: false as const, error: "Board not found or not accessible." };
+    }
+    const data = parseBoardData(row.data);
+    if (!data) return { ok: false as const, error: "The stored board data is invalid." };
+    const applied = mutate(data, new Date());
+    if (!applied.ok) return { ok: false as const, error: applied.error };
+    const serialized = JSON.stringify(data);
+    if (Buffer.byteLength(serialized, "utf8") > 1_500_000) {
+      return { ok: false as const, error: "This board is too large to save." };
+    }
+    const [updated] = await tx.update(interviewWhiteboardsTable)
+      .set({ data: serialized, updatedAt: new Date() })
+      .where(and(eq(interviewWhiteboardsTable.id, row.id), teamFilter(interviewWhiteboardsTable.teamId, team)))
+      .returning({ title: interviewWhiteboardsTable.title });
+    return { ok: true as const, title: updated.title, detail: applied.detail };
+  });
+  if (result.ok) pushRealtimeHint("interview_whiteboards");
+  return result;
+}
+
+function findBoardCard(data: NonNullable<ReturnType<typeof parseBoardData>>, cardId: string) {
+  return data.cards.find((card) => card.id === cardId);
+}
+
+async function editBoardChecklist(
+  args: Record<string, unknown>,
+  canAccess: ArtifactAccessCheck,
+  teamId?: string | null,
+): Promise<ToolOutcome> {
+  const boardId = clippedText(args.boardId, 120).trim();
+  const cardId = clippedText(args.cardId, 120).trim();
+  const operation = clippedText(args.operation, 20).trim();
+  const itemId = clippedText(args.itemId, 80).trim();
+  const title = clippedText(args.title, 200).trim();
+  if (!boardId || !cardId || !["add", "update", "remove"].includes(operation)) {
+    return toolFailure("Provide a board id, card id, and a valid checklist operation.");
+  }
+  if (operation !== "add" && !itemId) return toolFailure("An item id is required to update or remove a subtask.");
+  if (operation === "add" && !title) return toolFailure("A subtask title is required.");
+  const completed = args.completed === true;
+  const updated = await mutateBoard(boardId, canAccess, teamId, (data, now) => {
+    const card = findBoardCard(data, cardId);
+    if (!card) return { ok: false, error: "Card not found on this board." };
+    const checklist = [...(card.checklist ?? [])];
+    if (operation === "add") {
+      if (checklist.length >= 100) return { ok: false, error: "A card can have at most 100 subtasks." };
+      checklist.push({ id: randomUUID().slice(0, 36), title, completed });
+    } else {
+      const index = checklist.findIndex((item) => item.id === itemId);
+      if (index < 0) return { ok: false, error: "Subtask not found. Read the board with includeDetails=true to get its id." };
+      if (operation === "remove") checklist.splice(index, 1);
+      else checklist[index] = { ...checklist[index], ...(title ? { title } : {}), completed };
+    }
+    card.checklist = checklist;
+    card.updatedAt = now;
+    return { ok: true, detail: `subtask ${operation}` };
+  });
+  if (!updated.ok) return toolFailure(updated.error ?? "Could not update subtasks.");
+  return {
+    content: JSON.stringify({ ok: true, boardId, cardId, operation, title: updated.title }),
+    activity: { tool: "edit_board_checklist", detail: `${operation} · ${updated.title?.slice(0, 40) ?? boardId}` },
+  };
+}
+
+async function addBoardCardComment(
+  args: Record<string, unknown>,
+  canAccess: ArtifactAccessCheck,
+  teamId?: string | null,
+): Promise<ToolOutcome> {
+  const boardId = clippedText(args.boardId, 120).trim();
+  const cardId = clippedText(args.cardId, 120).trim();
+  const text = clippedText(args.text, 4000).trim();
+  if (!boardId || !cardId || !text) return toolFailure("Provide a board id, card id, and comment text.");
+  const updated = await mutateBoard(boardId, canAccess, teamId, (data, now) => {
+    const card = findBoardCard(data, cardId);
+    if (!card) return { ok: false, error: "Card not found on this board." };
+    const comments = [...(card.comments ?? [])];
+    if (comments.length >= 500) return { ok: false, error: "This card has too many comments." };
+    comments.push({
+      id: randomUUID(),
+      author: "AI assistant",
+      text,
+      createdAt: now,
+    });
+    card.comments = comments;
+    card.updatedAt = now;
+    return { ok: true, detail: "comment added" };
+  });
+  if (!updated.ok) return toolFailure(updated.error ?? "Could not add the comment.");
+  return {
+    content: JSON.stringify({ ok: true, boardId, cardId, title: updated.title }),
+    activity: { tool: "add_board_card_comment", detail: `commented on ${updated.title?.slice(0, 40) ?? boardId}` },
+  };
+}
+
+async function addBoardCardLink(
+  args: Record<string, unknown>,
+  canAccess: ArtifactAccessCheck,
+  teamId?: string | null,
+): Promise<ToolOutcome> {
+  const boardId = clippedText(args.boardId, 120).trim();
+  const cardId = clippedText(args.cardId, 120).trim();
+  const label = clippedText(args.label, 120).trim();
+  const url = clippedText(args.url, 2048).trim();
+  if (!boardId || !cardId || !label || !url) return toolFailure("Provide a board id, card id, label, and URL.");
+  try {
+    const parsed = new URL(url);
+    if (!(parsed.protocol === "https:" || parsed.protocol === "http:")) throw new Error("bad protocol");
+  } catch {
+    return toolFailure("The link must be a full http or https URL.");
+  }
+  const updated = await mutateBoard(boardId, canAccess, teamId, (data, now) => {
+    const card = findBoardCard(data, cardId);
+    if (!card) return { ok: false, error: "Card not found on this board." };
+    const attachments = [...(card.attachments ?? [])];
+    if (attachments.length >= 50) return { ok: false, error: "This card has too many attachments." };
+    attachments.push({ id: randomUUID(), type: "link", label, url });
+    card.attachments = attachments;
+    card.updatedAt = now;
+    return { ok: true, detail: "link attached" };
+  });
+  if (!updated.ok) return toolFailure(updated.error ?? "Could not attach the link.");
+  return {
+    content: JSON.stringify({ ok: true, boardId, cardId, title: updated.title }),
+    activity: { tool: "add_board_card_link", detail: `linked on ${updated.title?.slice(0, 40) ?? boardId}` },
+  };
 }
 
 async function editBoard(
@@ -1260,6 +1490,9 @@ export async function runAssistantArtifactTool(
   if (name === "create_whiteboard") return createWhiteboard(args, displayName, teamId);
   if (name === "edit_whiteboard") return editWhiteboard(args, displayName, canAccess, teamId);
   if (name === "edit_board") return editBoard(args, displayName, canAccess, teamId);
+  if (name === "edit_board_checklist") return editBoardChecklist(args, canAccess, teamId);
+  if (name === "add_board_card_comment") return addBoardCardComment(args, canAccess, teamId);
+  if (name === "add_board_card_link") return addBoardCardLink(args, canAccess, teamId);
   if (name === "edit_document") return editDocument(args, displayName, teamId);
   if (name === "edit_spreadsheet") return editSpreadsheet(args, canAccess, teamId);
   if (name === "edit_calendar") return editCalendar(args, displayName, canAccess, teamId);

@@ -1,3 +1,5 @@
+import { ASSISTANT_GENERATED_TOOL_GROUPS } from "./assistantGeneratedTools";
+
 export type AssistantToolItem = {
   name: string;
   label: string;
@@ -76,6 +78,9 @@ export const ASSISTANT_TOOL_GROUPS: AssistantToolGroup[] = [
       { name: "create_whiteboard", label: "Create whiteboard", hint: "Freeform canvas", write: true },
       { name: "create_calendar", label: "Create calendar", hint: "Team schedule", write: true },
       { name: "edit_board", label: "Edit board", hint: "Cards & columns", write: true },
+      { name: "edit_board_checklist", label: "Board subtasks", hint: "Add/toggle/remove", write: true },
+      { name: "add_board_card_comment", label: "Card comment", hint: "Status & handoffs", write: true },
+      { name: "add_board_card_link", label: "Card link", hint: "Specs & PRs", write: true },
       { name: "edit_document", label: "Edit document", hint: "Append/replace", write: true },
       { name: "edit_spreadsheet", label: "Edit spreadsheet", hint: "Cells & rows", write: true },
       { name: "edit_whiteboard", label: "Edit whiteboard", hint: "Shapes & text", write: true },
@@ -150,6 +155,7 @@ export const ASSISTANT_TOOL_GROUPS: AssistantToolGroup[] = [
       { name: "request_custom_mcp_connection", label: "Request MCP connection", hint: "Ask before connecting", write: true },
     ],
   },
+  ...ASSISTANT_GENERATED_TOOL_GROUPS,
 ];
 
 export const ALL_ASSISTANT_TOOL_NAMES = ASSISTANT_TOOL_GROUPS.flatMap((group) =>

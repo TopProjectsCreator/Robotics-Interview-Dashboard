@@ -70,6 +70,7 @@ import { AssistantProviderSetup } from "./components/AssistantProviderSetup";
 import { AssistantMcpConnectionPrompt, type AssistantMcpConnectionRequest } from "./components/AssistantMcpConnectionPrompt";
 import { BrandMark } from "./components/BrandMark";
 import { loadDisabledTools, loadToolExposure, saveDisabledTools, saveToolExposure, resetOnDeviceAssistantToolPreferences, type AssistantToolExposureMode, type AssistantToolItem } from "./components/assistantTools";
+import { GENERATED_ACTIVITY_LABELS } from "./components/assistantGeneratedActivity";
 import { addTeamEmojiMarkdown, getTeamEmojiStorageUrl } from "./lib/chat-custom-emojis";
 import { getEmojiPickerFloatingPosition, type EmojiPickerFloatingPosition } from "./lib/emojiPickerPosition";
 import { cleanupChatMessageAttachments } from "./lib/chat-attachment-cleanup";
@@ -10050,6 +10051,9 @@ function activityMeta(tool: string): { label: string; Icon: LucideIcon } {
   if (tool === "edit_calendar") return { label: "Edited calendar", Icon: CalendarDays };
   if (tool === "edit_whiteboard") return { label: "Edited whiteboard", Icon: Pencil };
   if (tool === "edit_board") return { label: "Edited task board", Icon: ClipboardList };
+  if (tool === "edit_board_checklist") return { label: "Updated board subtasks", Icon: ClipboardCheck };
+  if (tool === "add_board_card_comment") return { label: "Commented on a card", Icon: MessageSquare };
+  if (tool === "add_board_card_link") return { label: "Linked a card", Icon: Paperclip };
   if (tool === "edit_document") return { label: "Edited document", Icon: Pencil };
   if (tool === "edit_spreadsheet") return { label: "Edited spreadsheet", Icon: ClipboardList };
   const operation = tool
@@ -10059,6 +10063,13 @@ function activityMeta(tool: string): { label: string; Icon: LucideIcon } {
   if (tool.startsWith("onshape_")) return { label: `Onshape · ${operation}`, Icon: Boxes };
   if (tool.startsWith("parts_")) return { label: `Parts library · ${operation}`, Icon: Box };
   if (tool.startsWith("cad_")) return { label: `CAD · ${operation}`, Icon: Boxes };
+  const generated = GENERATED_ACTIVITY_LABELS[tool];
+  if (generated) {
+    const Icon = /delete|remove|clear|revoke|cancel/.test(tool) ? Trash2
+      : /create|add|post|send|publish|schedule|upload/.test(tool) ? Plus
+      : /list|get|read|search|view|check/.test(tool) ? Search : Pencil;
+    return { label: generated, Icon };
+  }
   return { label: tool, Icon: Sparkles };
 }
 

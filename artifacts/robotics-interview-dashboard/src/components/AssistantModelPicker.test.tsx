@@ -402,9 +402,13 @@ describe("AssistantModelPicker", () => {
   });
 
   it("covers the complete static assistant tool catalog, including image and workspace actions", () => {
-    expect(ALL_ASSISTANT_TOOL_NAMES).toHaveLength(87);
+    expect(ALL_ASSISTANT_TOOL_NAMES).toHaveLength(
+      ASSISTANT_TOOL_GROUPS.reduce((total, group) => total + group.tools.length, 0),
+    );
     expect(new Set(ALL_ASSISTANT_TOOL_NAMES).size).toBe(ALL_ASSISTANT_TOOL_NAMES.length);
     const names = new Set(ALL_ASSISTANT_TOOL_NAMES);
+    expect(names.has("create_tiny_url")).toBe(true);
+    expect(names.has("create_chat_poll")).toBe(true);
     for (const name of [
       "generate_image",
       "generate_cad_model",
