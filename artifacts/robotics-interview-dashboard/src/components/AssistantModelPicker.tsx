@@ -116,6 +116,128 @@ type AssistantModelPickerProps = {
   onDisconnectCustomMcp?: (connectionId: string) => void;
 };
 
+type AssistantToolGroupsProps = {
+  disabledSet: Set<string>;
+  dynamicToolNames: string[];
+  dynamicTools: AssistantToolItem[];
+  dynamicToolsError: string;
+  onToolToggle: (name: string, checked: boolean) => void;
+  onGroupToggle: (names: string[], checked: boolean) => void;
+  onInteraction: () => void;
+};
+
+function AssistantToolGroups({
+  disabledSet,
+  dynamicToolNames,
+  dynamicTools,
+  dynamicToolsError,
+  onToolToggle,
+  onGroupToggle,
+  onInteraction,
+}: AssistantToolGroupsProps) {
+  return (
+    <section
+      className="assistant-tool-controls"
+      aria-label="Assistant tool controls"
+      data-testid="assistant-tool-controls"
+    >
+      <div className="assistant-tools-groups" onClickCapture={onInteraction}>
+        {ASSISTANT_TOOL_GROUPS.map((group) => {
+          const names = group.tools.map((tool) => tool.name);
+          const enabledInGroup = names.filter((name) => !disabledSet.has(name)).length;
+          const allChecked = enabledInGroup === names.length;
+          const someChecked = enabledInGroup > 0 && enabledInGroup < names.length;
+          return (
+            <fieldset key={group.id} className="assistant-tools-group">
+              <div className="assistant-tools-group-head">
+                <Checkbox
+                  id={`assistant-tools-group-${group.id}`}
+                  checked={someChecked ? "indeterminate" : allChecked}
+                  onCheckedChange={(checked) => onGroupToggle(names, checked === true)}
+                  aria-label={`${group.label} tools`}
+                />
+                <label htmlFor={`assistant-tools-group-${group.id}`} className="assistant-tools-group-label">
+                  {group.label}
+                  <span className="assistant-tools-group-count">
+                    {enabledInGroup}/{names.length}
+                  </span>
+                </label>
+              </div>
+              <p className="assistant-tools-group-desc">{group.description}</p>
+              <div className="assistant-tools-list">
+                {group.tools.map((tool) => {
+                  const enabled = !disabledSet.has(tool.name);
+                  return (
+                    <label key={tool.name} className="assistant-tools-item" title={tool.hint}>
+                      <Checkbox
+                        checked={enabled}
+                        onCheckedChange={(checked) => onToolToggle(tool.name, checked === true)}
+                        aria-label={`${tool.label} tool`}
+                      />
+                      <span className="assistant-tools-item-text">
+                        <span className="assistant-tools-item-label">{tool.label}</span>
+                        <span className="assistant-tools-item-hint">{tool.hint}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          );
+        })}
+        {dynamicToolNames.length > 0 && (
+          <fieldset className="assistant-tools-group" data-testid="assistant-dynamic-tools">
+            <div className="assistant-tools-group-head">
+              <Checkbox
+                id="assistant-tools-group-dynamic"
+                checked={
+                  dynamicToolNames.every((name) => disabledSet.has(name))
+                    ? false
+                    : dynamicToolNames.every((name) => !disabledSet.has(name))
+                      ? true
+                      : "indeterminate"
+                }
+                onCheckedChange={(checked) => onGroupToggle(dynamicToolNames, checked === true)}
+                aria-label="Connected service tools"
+              />
+              <label htmlFor="assistant-tools-group-dynamic" className="assistant-tools-group-label">
+                Custom app and connected service tools
+                <span className="assistant-tools-group-count">
+                  {dynamicToolNames.filter((name) => !disabledSet.has(name)).length}/{dynamicToolNames.length}
+                </span>
+              </label>
+            </div>
+            <p className="assistant-tools-group-desc">Tools from published custom apps and your connected Onshape or custom MCP services.</p>
+            <div className="assistant-tools-list">
+              {dynamicTools.filter((tool) => dynamicToolNames.includes(tool.name)).map((tool) => (
+                <label key={tool.name} className="assistant-tools-item" title={tool.hint}>
+                  <Checkbox
+                    checked={!disabledSet.has(tool.name)}
+                    onCheckedChange={(checked) => onToolToggle(tool.name, checked === true)}
+                    aria-label={`${tool.label} tool`}
+                  />
+                  <span className="assistant-tools-item-text">
+                    <span className="assistant-tools-item-label">{tool.label}</span>
+                    <span className="assistant-tools-item-hint">{tool.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+        {dynamicToolsError && (
+          <p role="status" className="assistant-tools-foot" data-testid="assistant-dynamic-tools-error">
+            {dynamicToolsError}
+          </p>
+        )}
+        <p className="assistant-tools-foot">
+          Disabled tools are hidden from the model and blocked if called.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 export function AssistantModelPicker({
   model,
   models,
@@ -391,6 +513,18 @@ export function AssistantModelPicker({
                 </button>
               </div>}
             </div>
+            {canManageAssistantTools && (
+              <AssistantToolGroups
+                disabledSet={disabledSet}
+                dynamicToolNames={dynamicToolNames}
+                dynamicTools={dynamicTools}
+                dynamicToolsError={dynamicToolsError}
+                onToolToggle={toggleTool}
+                onGroupToggle={toggleGroup}
+                onInteraction={collapseSkillsForToolInteraction}
+              />
+            )}
+            <div className="assistant-settings-content" data-testid="assistant-settings-content">
             {!canManageAssistantTools && (
               <p className="assistant-tools-subtitle">Only you can use these connections. Provider credentials are not shared with your team.</p>
             )}
@@ -784,99 +918,7 @@ export function AssistantModelPicker({
               onExpandedChange={setSkillsExpanded}
               dynamicTools={dynamicTools}
             />}
-            {canManageAssistantTools && <div className="assistant-tools-groups" onClickCapture={collapseSkillsForToolInteraction}>
-              {ASSISTANT_TOOL_GROUPS.map((group) => {
-                const names = group.tools.map((tool) => tool.name);
-                const enabledInGroup = names.filter((name) => !disabledSet.has(name)).length;
-                const allChecked = enabledInGroup === names.length;
-                const someChecked = enabledInGroup > 0 && enabledInGroup < names.length;
-                return (
-                  <fieldset key={group.id} className="assistant-tools-group">
-                    <div className="assistant-tools-group-head">
-                      <Checkbox
-                        id={`assistant-tools-group-${group.id}`}
-                        checked={someChecked ? "indeterminate" : allChecked}
-                        onCheckedChange={(checked) => toggleGroup(names, checked === true)}
-                        aria-label={`${group.label} tools`}
-                      />
-                      <label htmlFor={`assistant-tools-group-${group.id}`} className="assistant-tools-group-label">
-                        {group.label}
-                        <span className="assistant-tools-group-count">
-                          {enabledInGroup}/{names.length}
-                        </span>
-                      </label>
-                    </div>
-                    <p className="assistant-tools-group-desc">{group.description}</p>
-                    <div className="assistant-tools-list">
-                      {group.tools.map((tool) => {
-                        const enabled = !disabledSet.has(tool.name);
-                        return (
-                          <label key={tool.name} className="assistant-tools-item" title={tool.hint}>
-                            <Checkbox
-                              checked={enabled}
-                              onCheckedChange={(checked) => toggleTool(tool.name, checked === true)}
-                              aria-label={`${tool.label} tool`}
-                            />
-                            <span className="assistant-tools-item-text">
-                              <span className="assistant-tools-item-label">{tool.label}</span>
-                              <span className="assistant-tools-item-hint">{tool.hint}</span>
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </fieldset>
-                );
-              })}
-              {dynamicToolNames.length > 0 && (
-                <fieldset className="assistant-tools-group" data-testid="assistant-dynamic-tools">
-                  <div className="assistant-tools-group-head">
-                    <Checkbox
-                      id="assistant-tools-group-dynamic"
-                      checked={
-                        dynamicToolNames.every((name) => disabledSet.has(name))
-                          ? false
-                          : dynamicToolNames.every((name) => !disabledSet.has(name))
-                            ? true
-                            : "indeterminate"
-                      }
-                      onCheckedChange={(checked) => toggleGroup(dynamicToolNames, checked === true)}
-                      aria-label="Connected service tools"
-                    />
-                    <label htmlFor="assistant-tools-group-dynamic" className="assistant-tools-group-label">
-                      Custom app and connected service tools
-                      <span className="assistant-tools-group-count">
-                        {dynamicToolNames.filter((name) => !disabledSet.has(name)).length}/{dynamicToolNames.length}
-                      </span>
-                    </label>
-                  </div>
-                  <p className="assistant-tools-group-desc">Tools from published custom apps and your connected Onshape or custom MCP services.</p>
-                  <div className="assistant-tools-list">
-                    {dynamicTools.filter((tool) => dynamicToolNames.includes(tool.name)).map((tool) => (
-                      <label key={tool.name} className="assistant-tools-item" title={tool.hint}>
-                        <Checkbox
-                          checked={!disabledSet.has(tool.name)}
-                          onCheckedChange={(checked) => toggleTool(tool.name, checked === true)}
-                          aria-label={`${tool.label} tool`}
-                        />
-                        <span className="assistant-tools-item-text">
-                          <span className="assistant-tools-item-label">{tool.label}</span>
-                          <span className="assistant-tools-item-hint">{tool.hint}</span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              )}
-              {dynamicToolsError && (
-                <p role="status" className="assistant-tools-foot" data-testid="assistant-dynamic-tools-error">
-                  {dynamicToolsError}
-                </p>
-              )}
-            </div>}
-            {canManageAssistantTools && <p className="assistant-tools-foot">
-              Disabled tools are hidden from the model and blocked if called.
-            </p>}
+            </div>
           </PopoverContent>
         </Popover>
       </div>

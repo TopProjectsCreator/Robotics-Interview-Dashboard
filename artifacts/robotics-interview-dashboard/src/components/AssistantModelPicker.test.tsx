@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -10,6 +11,8 @@ import {
   ASSISTANT_TOOLS_STORAGE_KEY,
   ASSISTANT_TOOL_EXPOSURE_STORAGE_KEY,
 } from "./assistantTools";
+
+const dashboardCss = readFileSync("src/index.css", "utf8");
 
 function renderWithQuery(ui: ReactNode) {
   const queryClient = new QueryClient({
@@ -313,6 +316,63 @@ describe("AssistantModelPicker", () => {
     expect(screen.getByRole("checkbox", { name: "Web search tool" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Generate image tool" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Show SVG tool" })).toBeChecked();
+  });
+
+  it("puts tool controls before the remaining settings and keeps connected tools usable", async () => {
+    const onDisabledToolsChange = vi.fn();
+    renderWithQuery(
+      <AssistantModelPicker
+        model="openrouter/free"
+        models={[{ id: "openrouter/free" }]}
+        loading={false}
+        error={false}
+        onChange={vi.fn()}
+        canManageAssistantPolicy
+        onConnectOnshape={vi.fn()}
+        dynamicTools={[{
+          name: "custom_mcp_test",
+          label: "Connected service test",
+          hint: "External service action",
+          write: false,
+        }]}
+        disabledTools={[]}
+        onDisabledToolsChange={onDisabledToolsChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    const toolControls = await screen.findByTestId("assistant-tool-controls");
+    const remainingSettings = screen.getByTestId("assistant-settings-content");
+    const siblingSections = Array.from(toolControls.parentElement!.children);
+    expect(siblingSections.indexOf(toolControls)).toBeLessThan(siblingSections.indexOf(remainingSettings));
+
+    const webSearch = screen.getByRole("checkbox", { name: "Web search tool" });
+    const connectedService = screen.getByRole("checkbox", { name: "Connected service test tool" });
+    expect(toolControls).toContainElement(webSearch);
+    expect(toolControls).toContainElement(screen.getByTestId("assistant-dynamic-tools"));
+    expect(remainingSettings).toContainElement(screen.getByTestId("assistant-model-policy"));
+    expect(remainingSettings).toContainElement(screen.getByTestId("assistant-onshape-setting"));
+    expect(remainingSettings).toContainElement(screen.getByTestId("assistant-custom-mcp-setting"));
+
+    webSearch.focus();
+    expect(document.activeElement).toBe(webSearch);
+    fireEvent.click(connectedService);
+    expect(onDisabledToolsChange).toHaveBeenCalledWith(["custom_mcp_test"]);
+  });
+
+  it("bounds tool scrolling separately from the remaining settings on short screens", () => {
+    expect(dashboardCss).toContain(
+      ".assistant-tools-popover { z-index: 110; width: 340px; max-width: calc(100vw - 24px); max-height: min(720px, var(--radix-popover-content-available-height, calc(100dvh - 24px))); overflow: hidden;",
+    );
+    expect(dashboardCss).toContain(
+      ".assistant-tool-controls { flex: 0 1 40dvh; min-height: 120px; max-height: 360px; overflow-y: auto;",
+    );
+    expect(dashboardCss).toContain(
+      ".assistant-settings-content { min-height: 0; flex: 1 1 0; overflow-y: auto;",
+    );
+    expect(dashboardCss).toContain(
+      ".assistant-tools-groups { padding: 8px 14px 4px; display: flex; flex-direction: column; gap: 10px; }",
+    );
   });
 
   it("keeps provider discovery and credential entry out of the assistant settings popover", async () => {
