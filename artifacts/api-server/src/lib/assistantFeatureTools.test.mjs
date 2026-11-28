@@ -180,3 +180,12 @@ test("embedded catalog stays in sync with the OpenAPI spec", () => {
     assert.equal(embedded.path, entry.path, entry.name);
   }
 });
+
+test("scripted mode exposes only the gateway tool", () => {
+  const routeSource = readFileSync(new URL("../routes/robotics.ts", import.meta.url), "utf8");
+  assert.match(routeSource, /if \(toolExposure === "execute"\) \{[\s\S]{0,240}?activeTools = gateway \? \[gateway\] : \[\];/);
+  assert.match(routeSource, /Tool exposure for this session is scripted/);
+  const workspaceSource = readFileSync(new URL("./assistantWorkspaceTools.ts", import.meta.url), "utf8");
+  assert.match(workspaceSource, /The only tool exposed to you in this mode is this gateway/);
+  assert.match(workspaceSource, /Never try to call the individual tool names directly/);
+});

@@ -1008,7 +1008,7 @@ export function CustomWorkspacesPage() {
       body: JSON.stringify({
         question,
         ...(selectedModel ? { model: selectedModel } : {}),
-        ...(toolExposure === "execute" ? { toolExposure } : {}),
+        toolExposure,
       }),
     });
     let normalizedRun = normalizeBuilderRun(queued);

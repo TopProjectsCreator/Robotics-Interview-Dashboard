@@ -595,7 +595,9 @@ export type AssistantToolExposureMode = "direct" | "execute";
 export const ASSISTANT_EXECUTE_TOOLS_NAME = "execute_workspace_tools";
 
 export function parseAssistantToolExposure(value: unknown): AssistantToolExposureMode {
-  return value === "execute" ? "execute" : "direct";
+  // Scripted mode is the default because the tool catalog now includes one
+  // tool per dashboard endpoint. "direct" is an explicit opt-in.
+  return value === "direct" ? "direct" : "execute";
 }
 
 /**
@@ -649,7 +651,6 @@ export function buildExecuteToolsDescription(catalog: AssistantScriptToolEntry[]
   // tools.catalog() and tools.help(name) provide the details on demand.
   const verbose = catalog.length <= 80;
   const lines = catalog.map((entry) => {
-    if (!verbose) return `- ${entry.name}`;
     const parameters = entry.parameters
       ? JSON.stringify(entry.parameters).slice(0, 1200)
       : "no arguments";
@@ -658,10 +659,9 @@ export function buildExecuteToolsDescription(catalog: AssistantScriptToolEntry[]
   return [
     "Run a JavaScript script that calls other assistant tools through `tools.<toolName>(args)`, so many tool calls cost one model turn instead of many.",
     "The script body may use `await` and `return` (return a JSON-serializable value). Use `tools.catalog()` to list callable tools and `tools.help(name)` for one tool's signature.",
-    verbose ? "" : "Call tools.catalog() for argument schemas and tools.help(name) before calling a tool you have not used in this conversation.",
-    "Do not call execute_workspace_tools from inside a script.",
-    "Callable tools:",
-    ...lines,
+    "The only tool exposed to you in this mode is this gateway. Never try to call the individual tool names directly — they are available only inside the script via tools.<name>(args).",
+    verbose ? "Callable tools:" : "",
+    ...(verbose ? lines : []),
   ].filter(Boolean).join("\n");
 }
 

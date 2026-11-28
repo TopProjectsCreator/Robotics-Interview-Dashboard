@@ -66,12 +66,12 @@ const {
 
 const tool = (name) => ({ type: "function", function: { name, description: `${name} desc`, parameters: { type: "object", properties: {} } } });
 
-test("parseAssistantToolExposure defaults to direct", () => {
+test("parseAssistantToolExposure defaults to scripted mode", () => {
   assert.equal(parseAssistantToolExposure("execute"), "execute");
   assert.equal(parseAssistantToolExposure("direct"), "direct");
-  assert.equal(parseAssistantToolExposure(undefined), "direct");
-  assert.equal(parseAssistantToolExposure("nope"), "direct");
-  assert.equal(parseAssistantToolExposure(7), "direct");
+  assert.equal(parseAssistantToolExposure(undefined), "execute");
+  assert.equal(parseAssistantToolExposure("nope"), "execute");
+  assert.equal(parseAssistantToolExposure(7), "execute");
 });
 
 test("direct mode exposes every tool except the script gateway", () => {

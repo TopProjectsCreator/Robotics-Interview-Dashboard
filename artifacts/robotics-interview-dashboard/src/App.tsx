@@ -8699,7 +8699,7 @@ function InterviewChatPanel({ applicantIds, tall = false, demoMode = false }: { 
             applicantIds,
             chatContext,
             ...(chatAssistantDisabledTools.length ? { disabledTools: chatAssistantDisabledTools } : {}),
-            ...(chatToolExposure !== "direct" ? { toolExposure: chatToolExposure } : {}),
+            toolExposure: chatToolExposure,
           },
         });
         assistantReplyForRetry = {
@@ -11300,7 +11300,7 @@ function ConversationAssistant({ partsMode = false }: { partsMode?: boolean }) {
         conversationId: activeConversationId,
         ...(canManageAssistantTools && queuedFiles.length ? { attachments: queuedFiles } : {}),
         ...(disabledTools.length ? { disabledTools } : {}),
-        ...(toolExposure !== "direct" ? { toolExposure } : {}),
+        toolExposure,
       };
       queuePrompt.mutate({ conversationId: activeConversationId, data: queuedPayload }, {
         onSuccess: () => {
@@ -11331,7 +11331,7 @@ function ConversationAssistant({ partsMode = false }: { partsMode?: boolean }) {
       conversationId: activeConversationId,
       ...(canManageAssistantTools && attachedFiles.length ? { attachments: attachedFiles } : {}),
       ...(disabledTools.length ? { disabledTools } : {}),
-      ...(toolExposure !== "direct" ? { toolExposure } : {}),
+      toolExposure,
     };
     void runAssistantStream(payload, requestIdentity);
   };

@@ -78,6 +78,7 @@
 - [Chat cache revisions](chat-cache-revisions.md) — use transactionally updated database revisions for chat cache validation across API instances; preserve team and viewer read-state scope.
 - [Multi-team platform positioning](multi-team-platform-positioning.md) — public copy should credit Team 23442 as the builder and clearly invite robotics teams broadly.
 - [Workflow orphaned processes](workflow-orphaned-processes.md) — inspect exact artifact process groups and ports before resolving managed Vite port collisions.
+- [nix-editor blocks on stdin](nix-editor-stdin-blocking.md) — bare interactive runs wait on read(0); wrap it or pass flags/piped JSON, and leave the PID 1 daemon alone.
 - [Public capability links](public-capability-links.md) — redact bearer capabilities from request logs and disable caching/referrer sharing on public reads.
 - [Custom role compatibility](custom-role-compatibility.md) — keep custom permissions separate from the existing account role and resolve assignments only within their team.
 - [FIRST FTC API host](first-ftc-api-host.md) — authenticated FTC Events API calls use `ftc-api.firstinspires.org`; the similarly named `ftc-events` host rejects the same credentials.
@@ -126,3 +127,4 @@
 - [Scope typecheck failures](multi-agent-typecheck-scoping.md) — check git status and error filenames before blaming your own change in a shared worktree.
 - [One tool per feature](assistant-one-tool-per-feature.md) — no generic workspace API tool; each capability gets its own named tool and checkbox.
 - [Embed the feature catalog](assistant-feature-catalog-embedding.md) — runtime image lacks openapi.yaml; embed it and assert spec freshness in tests.
+- [Live assistant E2E setup](live-assistant-e2e-setup.md) — rebuild/restart the API dist for live tests; disposable team + temporary site-owner for cleanup.

@@ -214,7 +214,8 @@ export const ASSISTANT_TOOL_EXPOSURE_STORAGE_KEY = "robotics-assistant-tool-expo
 
 export function loadToolExposure(): AssistantToolExposureMode {
   try {
-    return window.localStorage.getItem(ASSISTANT_TOOL_EXPOSURE_STORAGE_KEY) === "execute" ? "execute" : "direct";
+    const stored = window.localStorage.getItem(ASSISTANT_TOOL_EXPOSURE_STORAGE_KEY);
+    return stored === "direct" ? "direct" : "execute";
   } catch {
     return "direct";
   }
