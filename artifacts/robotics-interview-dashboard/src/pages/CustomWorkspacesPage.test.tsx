@@ -1142,6 +1142,7 @@ describe("custom workspace visual publish review", () => {
               { tool: "patch_custom_workspace_file", detail: "Patched styles.css." },
               { tool: "delete_custom_workspace_file", detail: "Deleted unused.css." },
               { tool: "rename_custom_workspace_file", detail: "Renamed app.js." },
+              { tool: "capture_custom_workspace_screenshot", detail: "captured dark mobile screenshot of Parts tracker" },
               { tool: "preview_custom_workspace", detail: "Previewed draft." },
               { tool: "critique_custom_workspace", detail: "Review round 1.", input: "{\"round\":1}" },
               { tool: "verify_custom_workspace_fixes", detail: "Verified round 1.", input: "{\"round\":1}" },
@@ -1180,6 +1181,8 @@ describe("custom workspace visual publish review", () => {
     expect(screen.getByText("Created index.html.")).toBeInTheDocument();
     expect(screen.getByText("Progress update")).toBeInTheDocument();
     expect(screen.getByText("Reviewed the tool results and prepared the next action.")).toBeInTheDocument();
+    expect(screen.getByText("Capture draft screenshot")).toBeInTheDocument();
+    expect(screen.getByText("captured dark mobile screenshot of Parts tracker")).toBeInTheDocument();
     const expectedIcons = [
       ["run-generated-run-0", "workspace-create"],
       ["run-generated-run-1", "file-create"],
@@ -1190,12 +1193,13 @@ describe("custom workspace visual publish review", () => {
       ["run-generated-run-6", "file-edit"],
       ["run-generated-run-7", "file-delete"],
       ["run-generated-run-8", "file-rename"],
-      ["run-generated-run-9", "preview"],
-      ["run-generated-run-10", "review"],
+      ["run-generated-run-9", "screenshot"],
+      ["run-generated-run-10", "preview"],
       ["run-generated-run-11", "review"],
-      ["run-generated-run-12", "workspace-list"],
-      ["run-generated-run-13", "workspace-delete"],
-      ["run-generated-run-14", "fallback"],
+      ["run-generated-run-12", "review"],
+      ["run-generated-run-13", "workspace-list"],
+      ["run-generated-run-14", "workspace-delete"],
+      ["run-generated-run-15", "fallback"],
     ];
     for (const [stepId, iconName] of expectedIcons) {
       const status = screen.getByTestId(`builder-activity-status-${stepId}`);

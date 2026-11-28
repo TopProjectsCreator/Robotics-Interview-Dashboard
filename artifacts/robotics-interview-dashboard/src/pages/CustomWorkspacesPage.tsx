@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Check, ClipboardCheck, Code2, Copy, Eye, FilePenLine, FilePlus, FileSearch, Files, FileSymlink, LoaderCircle, MessageSquareText, MoveDown, MoveUp, PanelsTopLeft, Pause, Plus, Rocket, Sparkles, Square, Trash2, Wrench, type LucideIcon } from "lucide-react";
+import { Camera, Check, ClipboardCheck, Code2, Copy, Eye, FilePenLine, FilePlus, FileSearch, Files, FileSymlink, LoaderCircle, MessageSquareText, MoveDown, MoveUp, PanelsTopLeft, Pause, Plus, Rocket, Sparkles, Square, Trash2, Wrench, type LucideIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 import { getGetSessionQueryKey, useGetSession, type AssistantBuilderRunResponse, type CustomWorkspace, type CustomWorkspaceVersion } from "@workspace/api-client-react";
 import { hasPermission } from "@workspace/api-zod";
@@ -627,6 +627,7 @@ function builderActivityLabel(activity: BuilderRun["activities"][number]): strin
       // Older saved activity may not include structured input.
     }
   }
+  if (activity.tool === "capture_custom_workspace_screenshot") return "Capture draft screenshot";
   if (activity.tool === "preview_custom_workspace") return "Preview draft";
   if (activity.tool === "execute_workspace_tools") return "Script tool batch";
   return tool;
@@ -643,6 +644,7 @@ export const builderActivityIcons: Record<string, { Icon: LucideIcon; name: stri
   patch_custom_workspace_file: { Icon: FilePenLine, name: "file-edit" },
   delete_custom_workspace_file: { Icon: Trash2, name: "file-delete" },
   rename_custom_workspace_file: { Icon: FileSymlink, name: "file-rename" },
+  capture_custom_workspace_screenshot: { Icon: Camera, name: "screenshot" },
   preview_custom_workspace: { Icon: Eye, name: "preview" },
   critique_custom_workspace: { Icon: ClipboardCheck, name: "review" },
   verify_custom_workspace_fixes: { Icon: ClipboardCheck, name: "review" },

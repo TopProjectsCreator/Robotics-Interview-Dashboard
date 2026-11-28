@@ -190,6 +190,7 @@ async function createHarness(t) {
     queries: [],
     llm: [],
     routeErrors: [],
+    screenshots: [],
     deleteWorkspaceError: false,
     keepRuntimeBroken: false,
     darkReviewRejectOnce: false,
@@ -340,6 +341,16 @@ async function createHarness(t) {
       }
 
       if (statement.startsWith("select") && statement.includes('from "custom_workspaces"')) {
+        if (statement.includes('select "title", "html"') && statement.includes('"created_by" = $3') &&
+          statement.includes('"status" = \'draft\'')) {
+          const [id, teamId, accountId] = values;
+          ensureTeamScope('"team_id"', "$2", teamId);
+          const row = workspaces.find((workspace) =>
+            workspace.id === id && workspace.teamId === teamId &&
+            workspace.createdBy === accountId && workspace.status === "draft",
+          );
+          return { rows: row ? [{ title: row.title, html: row.html }] : [], rowCount: row ? 1 : 0 };
+        }
         if (
           statement.includes('"assistant_tools" as "assistantTools"') &&
           statement.includes("for update") &&
@@ -956,28 +967,30 @@ async function createHarness(t) {
 
   t.after(() => mock.restoreAll());
 
-  const [{ default: express }, { default: router, setWorkspaceVisualTools }] = await Promise.all([
+  const [{ default: express }, { default: router, setWorkspaceVisualTools: setRouteVisualTools }, { setWorkspaceVisualTools }] = await Promise.all([
     import("express"),
     import(`../routes/customWorkspaces.ts?test=${++importId}`),
+    import("./customWorkspacePreview.ts"),
   ]);
   // Deterministic browser check: the real capture needs a headless Chromium
   // binary that only exists on some machines. The stub reports the same two
   // diagnostics the sandboxed preview reports (a thrown script and a missing
   // local asset) for the seeded broken draft, and nothing once repaired.
-  setWorkspaceVisualTools({
-    capture: async (html) => {
-      const broken = html.includes("runtime boom") || html.includes("missing.png");
-      return {
-        screenshot: Buffer.from("stub-screenshot").toString("base64"),
-        runtimeIssues: broken
-          ? [
-              { kind: "javascript", message: "JavaScript exception: runtime boom" },
-              { kind: "asset", message: "Asset load failure: missing.png" },
-            ]
-          : [],
-      };
-    },
-  });
+  const capture = async (html, theme, viewport) => {
+    calls.screenshots.push({ html, theme, viewport });
+    const broken = html.includes("runtime boom") || html.includes("missing.png");
+    return {
+      screenshot: Buffer.from("stub-screenshot").toString("base64"),
+      runtimeIssues: broken
+        ? [
+            { kind: "javascript", message: "JavaScript exception: runtime boom" },
+            { kind: "asset", message: "Asset load failure: missing.png" },
+          ]
+        : [],
+    };
+  };
+  setRouteVisualTools({ capture });
+  setWorkspaceVisualTools({ capture });
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -1358,6 +1371,88 @@ test("assistant workspace list and deletion require coordinator-scoped exact con
   assert.ok(!harness.versions.some((version) => version.workspaceId === "workspace-a"));
   assert.ok(!harness.records.some((record) => record.workspaceId === "workspace-a"));
   assert.ok(harness.workspaces.some((workspace) => workspace.id === "workspace-b"));
+});
+
+test("custom workspace screenshots capture only the active owned draft and keep bytes out of tool text", async (t) => {
+  const harness = await createHarness(t);
+  harness.workspaces.push(
+    {
+      ...structuredClone(WORKSPACE_SEEDS.find((workspace) => workspace.id === "workspace-a-draft")),
+      id: "workspace-a-other-draft",
+      createdBy: "admin-a",
+    },
+    {
+      ...structuredClone(WORKSPACE_SEEDS.find((workspace) => workspace.id === "workspace-a-draft")),
+      id: "workspace-b-draft",
+      teamId: "team-b",
+      createdBy: "coordinator-b",
+    },
+  );
+  const { ASSISTANT_WORKSPACE_TOOLS, runAssistantWorkspaceTool } =
+    await import(`./assistantWorkspaceTools.ts?test=${++importId}`);
+  const screenshotTool = ASSISTANT_WORKSPACE_TOOLS.find(
+    (item) => item.function.name === "capture_custom_workspace_screenshot",
+  );
+  assert.ok(screenshotTool, "the screenshot tool must be registered");
+  assert.deepEqual(screenshotTool.function.parameters.properties, {
+    workspaceId: { type: "string", minLength: 1, maxLength: 128 },
+    theme: { type: "string", enum: ["light", "dark"] },
+    viewport: { type: "string", enum: ["desktop", "tablet", "mobile"] },
+  });
+  assert.deepEqual(screenshotTool.function.parameters.required, ["workspaceId", "theme", "viewport"]);
+
+  const coordinator = {
+    accountId: "coordinator-a",
+    authorName: "Team A coordinator",
+    teamId: "team-a",
+    role: "coordinator",
+    builderWorkspaceId: "workspace-a-draft",
+  };
+  const captured = await runAssistantWorkspaceTool("capture_custom_workspace_screenshot", {
+    workspaceId: "workspace-a-draft",
+    theme: "dark",
+    viewport: "mobile",
+  }, coordinator);
+  const metadata = JSON.parse(captured.content);
+  assert.equal(metadata.success, true);
+  assert.equal(metadata.theme, "dark");
+  assert.deepEqual(metadata.viewport, { name: "mobile", width: 390, height: 844 });
+  assert.equal(metadata.imageAttachedForReview, true);
+  assert.equal(captured.imageDataUrl, `data:image/png;base64,${Buffer.from("stub-screenshot").toString("base64")}`);
+  assert.ok(!captured.content.includes("base64"));
+  assert.deepEqual(harness.calls.screenshots.at(-1), {
+    html: "<main>Draft</main>",
+    theme: "dark",
+    viewport: { name: "mobile", width: 390, height: 844 },
+  });
+
+  for (const [args, context] of [
+    [{ workspaceId: "workspace-a", theme: "light", viewport: "desktop" }, { ...coordinator, builderWorkspaceId: "workspace-a" }],
+    [{ workspaceId: "workspace-b", theme: "light", viewport: "desktop" }, { ...coordinator, builderWorkspaceId: "workspace-b" }],
+    [{ workspaceId: "workspace-a-other-draft", theme: "light", viewport: "desktop" }, { ...coordinator, builderWorkspaceId: "workspace-a-other-draft" }],
+    [{ workspaceId: "workspace-b-draft", theme: "light", viewport: "desktop" }, { ...coordinator, builderWorkspaceId: "workspace-b-draft" }],
+    [{ workspaceId: "workspace-a-draft", theme: "light", viewport: "desktop" }, { ...coordinator, accountId: "member-a" }],
+    [{ workspaceId: "missing-draft", theme: "light", viewport: "desktop" }, { ...coordinator, builderWorkspaceId: "missing-draft" }],
+    [{ workspaceId: "workspace-a-draft", theme: "purple", viewport: "desktop" }, coordinator],
+    [{ workspaceId: "workspace-a-draft", theme: "light", viewport: "phone" }, coordinator],
+  ]) {
+    const rejected = await runAssistantWorkspaceTool("capture_custom_workspace_screenshot", args, context);
+    if (rejected.content.startsWith("{")) {
+      assert.equal(JSON.parse(rejected.content).success, false);
+    } else {
+      assert.equal(rejected.detail, "access denied");
+    }
+    assert.equal(rejected.imageDataUrl, undefined);
+  }
+  assert.equal(harness.calls.screenshots.length, 1, "unauthorized and unavailable drafts must not reach Chromium");
+
+  const preview = await runAssistantWorkspaceTool("preview_custom_workspace", {
+    workspaceId: "workspace-a-draft",
+    themes: ["dark"],
+    viewports: ["mobile"],
+  }, coordinator);
+  assert.equal(JSON.parse(preview.content).variants[0].passed, true);
+  assert.equal(preview.imageDataUrl, undefined, "the existing QA preview still returns findings, not images");
 });
 
 test("opening the workspace list automatically adds missing app artwork", async (t) => {

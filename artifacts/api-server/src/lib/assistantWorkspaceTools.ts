@@ -28,6 +28,7 @@ import {
   validateSourceFile,
 } from "./customWorkspaceFilePatch";
 import {
+  getWorkspaceVisualTools,
   previewWorkspaceHtml,
   WORKSPACE_VIEWPORTS,
   type WorkspaceTheme,
@@ -514,6 +515,16 @@ export const ASSISTANT_WORKSPACE_TOOLS = [
     ["workspaceId", "path", "newPath"],
   ),
   tool(
+    "capture_custom_workspace_screenshot",
+    "Capture the active custom workspace draft in the sealed no-network preview and attach the image for visual inspection. Only the current coordinator-owned draft can be captured.",
+    {
+      workspaceId: { type: "string", minLength: 1, maxLength: 128 },
+      theme: { type: "string", enum: ["light", "dark"] },
+      viewport: { type: "string", enum: ["desktop", "tablet", "mobile"] },
+    },
+    ["workspaceId", "theme", "viewport"],
+  ),
+  tool(
     "preview_custom_workspace",
     "Render the draft in a sealed headless browser and report visual QA findings plus sandboxed runtime errors (JavaScript exceptions, failed assets, blocked resources). Returns per-theme findings, not images. Call after building and after each round of fixes, before critique/verify. Capture is desktop + light/dark by default; request mobile or tablet viewports when responsiveness matters.",
     {
@@ -781,7 +792,7 @@ export async function runAssistantWorkspaceTool(
   name: string,
   args: Record<string, unknown>,
   context: ToolContext,
-): Promise<{ content: string; detail: string }> {
+): Promise<{ content: string; detail: string; imageDataUrl?: string }> {
   const workspace: WorkspaceKey =
     name === "list_team_chat_messages" || name === "list_team_chat_channels" || name === "send_team_chat_message" ||
     name === "read_team_chat_channel_history" || name === "create_team_chat_channel" ||
@@ -790,7 +801,7 @@ export async function runAssistantWorkspaceTool(
       : name.includes("cad_")
         ? "cad"
         : "code";
-  if (name === "create_custom_workspace" || name === "critique_custom_workspace" || name === "verify_custom_workspace_fixes" || name === "spawn_workspace_subagent" || name === "spawn_workspace_subagent_team" || name === "collect_workspace_subagent_results" || name === "ask_user" || name === "preview_custom_workspace" || name === "execute_workspace_tools" || name.endsWith("_custom_workspace_file") || name === "list_custom_workspace_files" || name === "list_custom_workspaces" || name === "delete_custom_workspace" || name === "suggest_custom_workspace_tools") {
+  if (name === "create_custom_workspace" || name === "critique_custom_workspace" || name === "verify_custom_workspace_fixes" || name === "spawn_workspace_subagent" || name === "spawn_workspace_subagent_team" || name === "collect_workspace_subagent_results" || name === "ask_user" || name === "capture_custom_workspace_screenshot" || name === "preview_custom_workspace" || name === "execute_workspace_tools" || name.endsWith("_custom_workspace_file") || name === "list_custom_workspace_files" || name === "list_custom_workspaces" || name === "delete_custom_workspace" || name === "suggest_custom_workspace_tools") {
     if (!(await canManageCustomWorkspaces(context))) {
       return { content: "This account does not have permission to manage custom workspaces.", detail: "access denied" };
     }
@@ -2136,6 +2147,59 @@ export async function runAssistantWorkspaceTool(
     }
     const answers = await context.askCoordinator(questions);
     return { content: JSON.stringify({ answers }), detail: `received answers to ${questions.length} question${questions.length === 1 ? "" : "s"}` };
+  }
+
+  if (name === "capture_custom_workspace_screenshot") {
+    const workspaceId = textArg(args, "workspaceId", 128);
+    const theme = args.theme === "dark" || args.theme === "light" ? args.theme : null;
+    const viewport = WORKSPACE_VIEWPORTS.find((item) => item.name === args.viewport);
+    const account = await chatAccountInTeam(context);
+    if (!account || account.role !== "coordinator" ||
+      !hasPermission(await permissionsForAccount(account), "customWorkspaces.manage") ||
+      !workspaceId || workspaceId !== context.builderWorkspaceId || !theme || !viewport) {
+      return {
+        content: JSON.stringify({ success: false, error: "screenshot_unavailable" }),
+        detail: "screenshot unavailable or access denied",
+      };
+    }
+    const draft = await pool.query<{ title: string; html: string }>(
+      `select "title", "html" from "custom_workspaces"
+        where "id" = $1 and ${teamSqlCondition('"team_id"', "$2")}
+          and "created_by" = $3 and "status" = 'draft'
+        limit 1`,
+      [workspaceId, context.teamId, context.accountId],
+    );
+    const ownedDraft = draft.rows[0];
+    if (!ownedDraft) {
+      return {
+        content: JSON.stringify({ success: false, error: "screenshot_unavailable" }),
+        detail: "screenshot unavailable or access denied",
+      };
+    }
+    try {
+      const html = await compileCustomWorkspace(workspaceId, context.teamId) ?? ownedDraft.html;
+      const captured = await getWorkspaceVisualTools().capture(html, theme, viewport);
+      const screenshotBytes = Buffer.byteLength(captured.screenshot, "base64");
+      return {
+        content: JSON.stringify({
+          success: true,
+          workspaceId,
+          title: ownedDraft.title,
+          theme,
+          viewport: { name: viewport.name, width: viewport.width, height: viewport.height },
+          screenshotBytes,
+          runtimeIssues: captured.runtimeIssues,
+          imageAttachedForReview: true,
+        }),
+        detail: `captured ${theme} ${viewport.name} screenshot of ${ownedDraft.title}`,
+        imageDataUrl: `data:image/png;base64,${captured.screenshot}`,
+      };
+    } catch {
+      return {
+        content: JSON.stringify({ success: false, error: "screenshot_capture_failed" }),
+        detail: "screenshot capture failed",
+      };
+    }
   }
 
   if (name === "preview_custom_workspace") {

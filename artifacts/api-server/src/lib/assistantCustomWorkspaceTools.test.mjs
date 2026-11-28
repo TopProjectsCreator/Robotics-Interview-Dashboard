@@ -273,3 +273,12 @@ test("both assistant request paths discover workspace tools and dispatch through
   assert.match(streaming, /assistantToolsForRequest\([\s\S]*?customWorkspaceTools/);
   assert.match(source, /runAssistantCustomWorkspaceTool\(name, args,/);
 });
+
+test("builder screenshots are handed to a vision-capable tool turn without entering tool text", () => {
+  const source = readFileSync(new URL("../routes/robotics.ts", import.meta.url), "utf8");
+  const workspaceTools = readFileSync(new URL("./assistantWorkspaceTools.ts", import.meta.url), "utf8");
+  assert.match(workspaceTools, /"capture_custom_workspace_screenshot"/);
+  assert.match(source, /if \(result\.imageDataUrl\)\s*\{\s*images\.push\(\{[\s\S]*?builderInspection: true/);
+  assert.match(source, /if \(seenImages\.some\(\(image\) => image\.builderInspection\)\)\s*\{[\s\S]*?streamPass\(\s*\[\.\.\.thread, visionUserMessage\(seenImages\)\],\s*true/);
+  assert.match(source, /output: compactPayload\(result\?\.content \?\? ""\)/);
+});

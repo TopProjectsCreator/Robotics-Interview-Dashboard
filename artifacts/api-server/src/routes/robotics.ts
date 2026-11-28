@@ -1392,7 +1392,12 @@ function pollinationsImage(prompt: string, size?: string): { url: string; seed: 
 const VISION_MODEL = process.env.AI_ASSISTANT_VISION_MODEL || "inclusionai/ling-3.0-flash-vl:free";
 const VISION_MAX_IMAGE_BYTES = 800 * 1024;
 
-type GeneratedImage = { prompt: string; url: string; dataUrl: string | null };
+type GeneratedImage = {
+  prompt: string;
+  url: string;
+  dataUrl: string | null;
+  builderInspection?: boolean;
+};
 
 type VisionContentPart =
   | { type: "text"; text: string }
@@ -1405,12 +1410,23 @@ type AssistantThreadMessage =
   | { role: "tool"; content: string; tool_call_id: string };
 
 function visionUserMessage(images: GeneratedImage[]): AssistantThreadMessage {
+  const hasBuilderScreenshot = images.some((image) => image.builderInspection);
   const parts: VisionContentPart[] = [
-    { type: "text", text: "The image(s) below were just generated for the admin. Look at each one carefully and describe what you actually see, then answer the admin in light of it." },
+    {
+      type: "text",
+      text: hasBuilderScreenshot
+        ? "The image(s) below include the current custom workspace draft screenshot. Inspect the rendered interface carefully, use the preceding builder request and tool results as context, and continue the build task. You may call workspace tools if changes are needed."
+        : "The image(s) below were just generated for the admin. Look at each one carefully and describe what you actually see, then answer the admin in light of it.",
+    },
   ];
   for (const image of images) {
     if (!image.dataUrl) continue;
-    parts.push({ type: "text", text: `Generated image for prompt "${image.prompt}":` });
+    parts.push({
+      type: "text",
+      text: image.builderInspection
+        ? `Custom workspace screenshot: ${image.prompt}`
+        : `Generated image for prompt "${image.prompt}":`,
+    });
     parts.push({ type: "image_url", image_url: { url: image.dataUrl } });
   }
   return { role: "user", content: parts };
@@ -2690,6 +2706,7 @@ async function runAssistantTools(
               scriptDepth + 1,
             );
             for (const nestedActivity of nested.activities) activities.push(nestedActivity);
+            images.push(...nested.images);
             const message = nested.toolMessages.find((entry) => entry.tool_call_id === nestedId);
             return {
               content: message?.content ?? JSON.stringify({ error: "The tool returned no result." }),
@@ -3508,6 +3525,14 @@ async function runAssistantTools(
         builderRunId,
         builderWorkspaceId,
       });
+      if (result.imageDataUrl) {
+        images.push({
+          prompt: `Custom workspace draft screenshot (${String(args.theme)} theme, ${String(args.viewport)} viewport)`,
+          url: "",
+          dataUrl: result.imageDataUrl,
+          builderInspection: true,
+        });
+      }
       outgoingCalls.push({ id: call.id, type: "function", function: { name, arguments: call.function.arguments } });
       let toolContent = result.content;
       if (name === "ask_user") {
@@ -8632,6 +8657,7 @@ async function generateAssistantAnswer(options: GenerateAssistantAnswerOptions):
     skillTools?.add("spawn_workspace_subagent_team");
     skillTools?.add("ask_user");
     skillTools?.add("preview_custom_workspace");
+    skillTools?.add("capture_custom_workspace_screenshot");
     skillTools?.add("patch_custom_workspace_file");
     skillTools?.add("delete_custom_workspace_file");
     skillTools?.add("rename_custom_workspace_file");
@@ -10351,6 +10377,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
     skillTools?.add("spawn_workspace_subagent_team");
     skillTools?.add("ask_user");
     skillTools?.add("preview_custom_workspace");
+    skillTools?.add("capture_custom_workspace_screenshot");
     skillTools?.add("patch_custom_workspace_file");
     skillTools?.add("delete_custom_workspace_file");
     skillTools?.add("rename_custom_workspace_file");
@@ -10981,6 +11008,17 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
           }
           send({ delta: `\n\n${limitation}` });
           break;
+        }
+        if (seenImages.some((image) => image.builderInspection)) {
+          const inspected = await streamPass(
+            [...thread, visionUserMessage(seenImages)],
+            true,
+            { model: await resolveTeamAssistantModel(teamId, VISION_MODEL, "image") },
+          );
+          answer = appendAnswer(answer, inspected.text);
+          streamCalls = inspected.calls;
+          streamRound += 1;
+          continue;
         }
         // The vision model looks at what was just generated, so the answer
         // describes the real image instead of the prompt. That ends the turn.
