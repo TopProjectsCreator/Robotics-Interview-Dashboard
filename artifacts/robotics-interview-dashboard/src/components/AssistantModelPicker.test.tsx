@@ -23,6 +23,12 @@ function renderWithQuery(ui: ReactNode) {
   });
 }
 
+function openAssistantSettings(tabName: "Other settings" | "Tool permissions" = "Other settings") {
+  fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+  const tab = screen.queryByRole("tab", { name: tabName });
+  if (tab) fireEvent.click(tab);
+}
+
 describe("AssistantModelPicker", () => {
   it("moves recurring tasks into settings when requested", async () => {
     renderWithQuery(
@@ -310,6 +316,7 @@ describe("AssistantModelPicker", () => {
     expect(screen.getByTestId("assistant-tools-gear")).toBe(gear);
 
     fireEvent.click(gear);
+    fireEvent.click(await screen.findByRole("tab", { name: "Tool permissions" }));
     expect(await screen.findByText("Assistant settings")).toBeInTheDocument();
     expect(screen.getByTestId("assistant-tools-count")).toHaveTextContent(`${ALL_ASSISTANT_TOOL_NAMES.length} of ${ALL_ASSISTANT_TOOL_NAMES.length} enabled`);
     expect(screen.getByTestId("toggle-assistant-skills")).toHaveAttribute("aria-expanded", "false");
@@ -318,7 +325,7 @@ describe("AssistantModelPicker", () => {
     expect(screen.getByRole("checkbox", { name: "Show SVG tool" })).toBeChecked();
   });
 
-  it("puts tool controls before the remaining settings and keeps connected tools usable", async () => {
+  it("opens other settings directly and keeps tool permissions in a separate accessible tab", async () => {
     const onDisabledToolsChange = vi.fn();
     renderWithQuery(
       <AssistantModelPicker
@@ -340,19 +347,26 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
-    const toolControls = await screen.findByTestId("assistant-tool-controls");
+    openAssistantSettings();
+    const settingsTab = screen.getByRole("tab", { name: "Other settings" });
+    const toolsTab = screen.getByRole("tab", { name: "Tool permissions" });
     const remainingSettings = screen.getByTestId("assistant-settings-content");
-    const siblingSections = Array.from(toolControls.parentElement!.children);
-    expect(siblingSections.indexOf(toolControls)).toBeLessThan(siblingSections.indexOf(remainingSettings));
+    const toolPanel = screen.getByTestId("assistant-settings-panel-tools");
+    expect(settingsTab).toHaveAttribute("aria-selected", "true");
+    expect(remainingSettings).not.toHaveAttribute("hidden");
+    expect(toolPanel).toHaveAttribute("hidden");
+    expect(remainingSettings).toContainElement(screen.getByTestId("assistant-model-policy"));
+    expect(remainingSettings).toContainElement(screen.getByTestId("assistant-onshape-setting"));
+    expect(remainingSettings).toContainElement(screen.getByTestId("assistant-custom-mcp-setting"));
 
+    fireEvent.keyDown(settingsTab, { key: "ArrowLeft" });
+    expect(toolsTab).toHaveFocus();
+    expect(toolsTab).toHaveAttribute("aria-selected", "true");
+    const toolControls = await screen.findByTestId("assistant-tool-controls");
     const webSearch = screen.getByRole("checkbox", { name: "Web search tool" });
     const connectedService = screen.getByRole("checkbox", { name: "Connected service test tool" });
     expect(toolControls).toContainElement(webSearch);
     expect(toolControls).toContainElement(screen.getByTestId("assistant-dynamic-tools"));
-    expect(remainingSettings).toContainElement(screen.getByTestId("assistant-model-policy"));
-    expect(remainingSettings).toContainElement(screen.getByTestId("assistant-onshape-setting"));
-    expect(remainingSettings).toContainElement(screen.getByTestId("assistant-custom-mcp-setting"));
 
     webSearch.focus();
     expect(document.activeElement).toBe(webSearch);
@@ -360,19 +374,23 @@ describe("AssistantModelPicker", () => {
     expect(onDisabledToolsChange).toHaveBeenCalledWith(["custom_mcp_test"]);
   });
 
-  it("bounds tool scrolling separately from the remaining settings on short screens", () => {
+  it("keeps each settings section independently scrollable on short and narrow screens", () => {
     expect(dashboardCss).toContain(
       ".assistant-tools-popover { z-index: 110; width: 340px; max-width: calc(100vw - 24px); max-height: min(720px, var(--radix-popover-content-available-height, calc(100dvh - 24px))); overflow: hidden;",
     );
     expect(dashboardCss).toContain(
-      ".assistant-tool-controls { flex: 0 1 40dvh; min-height: 120px; max-height: 360px; overflow-y: auto;",
+      ".assistant-settings-panel { min-height: 0; flex: 1 1 0; overflow-y: auto; overscroll-behavior-y: contain;",
     );
     expect(dashboardCss).toContain(
-      ".assistant-settings-content { min-height: 0; flex: 1 1 0; overflow-y: auto;",
+      ".assistant-settings-tabs { display: grid; grid-template-columns: 1fr 1fr; flex: 0 0 auto;",
     );
     expect(dashboardCss).toContain(
       ".assistant-tools-groups { padding: 8px 14px 4px; display: flex; flex-direction: column; gap: 10px; }",
     );
+    expect(dashboardCss).toContain("@media (max-width: 360px)");
+    expect(dashboardCss).toContain("background-color: hsl(var(--popover)); color: hsl(var(--popover-foreground));");
+    expect(dashboardCss).toContain("--popover: 0 0% 100%;");
+    expect(dashboardCss).toContain("--popover: 218 28% 11%;");
   });
 
   it("keeps provider discovery and credential entry out of the assistant settings popover", async () => {
@@ -387,7 +405,7 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings();
     expect(await screen.findByText("Assistant settings")).toBeInTheDocument();
     expect(screen.queryByLabelText("Search providers")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/API key/)).not.toBeInTheDocument();
@@ -408,8 +426,10 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings();
     expect(await screen.findByText("Your assistant connections")).toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "Assistant settings sections" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("assistant-settings-content")).not.toHaveAttribute("hidden");
     expect(screen.getByText("Only you can use these connections. Provider credentials are not shared with your team.")).toBeInTheDocument();
     expect(screen.getByTestId("assistant-onshape-setting")).toBeInTheDocument();
     expect(screen.getByTestId("assistant-custom-mcp-setting")).toBeInTheDocument();
@@ -429,11 +449,12 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings();
     const skillsToggle = await screen.findByTestId("toggle-assistant-skills");
     fireEvent.click(skillsToggle);
     expect(skillsToggle).toHaveAttribute("aria-expanded", "true");
 
+    fireEvent.click(screen.getByRole("tab", { name: "Tool permissions" }));
     const webSearchTool = screen.getByRole("checkbox", { name: "Web search tool" });
     fireEvent.click(webSearchTool);
 
@@ -456,7 +477,7 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings("Tool permissions");
     fireEvent.click(await screen.findByRole("checkbox", { name: "Web search tool" }));
     expect(onDisabledToolsChange).toHaveBeenCalledWith(["web_search"]);
   });
@@ -515,7 +536,7 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings("Tool permissions");
     fireEvent.click(await screen.findByRole("checkbox", { name: "Generate image tool" }));
     expect(window.localStorage.getItem(ASSISTANT_TOOLS_STORAGE_KEY)).toBe('["generate_image"]');
   });
@@ -535,7 +556,7 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings("Tool permissions");
     const direct = await screen.findByTestId("assistant-tool-exposure-direct");
     const scripted = screen.getByTestId("assistant-tool-exposure-execute");
     expect(direct).toHaveAttribute("aria-checked", "true");
@@ -557,7 +578,7 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings("Tool permissions");
     fireEvent.click(await screen.findByTestId("assistant-tool-exposure-execute"));
     expect(window.localStorage.getItem(ASSISTANT_TOOL_EXPOSURE_STORAGE_KEY)).toBe("execute");
   });
@@ -580,7 +601,7 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings("Tool permissions");
     expect(await screen.findByTestId("assistant-dynamic-tools")).toBeInTheDocument();
     expect(screen.getByTestId("assistant-tools-count")).toHaveTextContent(`${ALL_ASSISTANT_TOOL_NAMES.length + 2} of ${ALL_ASSISTANT_TOOL_NAMES.length + 2} enabled`);
     fireEvent.click(screen.getByRole("checkbox", { name: "Onshape: Get Document tool" }));
@@ -610,7 +631,7 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings("Tool permissions");
     expect(await screen.findByTestId("assistant-dynamic-tools")).toBeInTheDocument();
     expect(screen.getByText("Read-only · Team planner")).toBeInTheDocument();
     expect(screen.getByText("Changes data · Team planner")).toBeInTheDocument();
@@ -633,7 +654,7 @@ describe("AssistantModelPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings("Tool permissions");
     fireEvent.click(await screen.findByRole("checkbox", { name: "Custom MCP: Write File tool" }));
     expect(window.localStorage.getItem(ASSISTANT_TOOLS_STORAGE_KEY)).toBe('["custom_mcp_write_file"]');
     window.localStorage.removeItem(ASSISTANT_TOOLS_STORAGE_KEY);
@@ -652,7 +673,7 @@ describe("AssistantModelPicker", () => {
         onDisabledToolsChange={onDisabledToolsChange}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings("Tool permissions");
     fireEvent.click(await screen.findByRole("checkbox", { name: "Linked skill repository tool" }));
     expect(onDisabledToolsChange).toHaveBeenCalledWith(["search_skill_repository"]);
   });
@@ -670,7 +691,7 @@ describe("AssistantModelPicker", () => {
         onDisabledToolsChange={onDisabledToolsChange}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings("Tool permissions");
     fireEvent.click(await screen.findByRole("checkbox", { name: "Request MCP connection tool" }));
     expect(onDisabledToolsChange).toHaveBeenCalledWith(["request_custom_mcp_connection"]);
   });
@@ -690,7 +711,7 @@ describe("AssistantModelPicker", () => {
         onConnectCustomMcp={onConnectCustomMcp}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Assistant settings" }));
+    openAssistantSettings();
     const endpoint = await screen.findByRole("textbox", { name: "MCP endpoint URL" });
     fireEvent.change(endpoint, { target: { value: "https://tools.example/mcp" } });
     expect(onCustomMcpEndpointChange).toHaveBeenCalledWith("https://tools.example/mcp");
@@ -770,12 +791,15 @@ describe("AssistantModelPicker", () => {
     expect(gear).toHaveAttribute("title", expect.stringContaining(`${ALL_ASSISTANT_TOOL_NAMES.length - 1} of ${ALL_ASSISTANT_TOOL_NAMES.length} tools enabled`));
 
     fireEvent.click(gear);
+    fireEvent.click(await screen.findByRole("tab", { name: "Tool permissions" }));
     expect(await screen.findByTestId("assistant-tools-count")).toHaveTextContent(`${ALL_ASSISTANT_TOOL_NAMES.length - 1} of ${ALL_ASSISTANT_TOOL_NAMES.length} enabled`);
     expect(screen.getByRole("checkbox", { name: "Web search tool" })).not.toBeChecked();
 
+    fireEvent.click(screen.getByRole("tab", { name: "Other settings" }));
     const skillsToggle = screen.getByTestId("toggle-assistant-skills");
     fireEvent.click(skillsToggle);
     expect(skillsToggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Tool permissions" }));
     fireEvent.click(screen.getByRole("button", { name: "Enable all" }));
     expect(skillsToggle).toHaveAttribute("aria-expanded", "false");
     expect(onDisabledToolsChange).toHaveBeenCalledWith([]);

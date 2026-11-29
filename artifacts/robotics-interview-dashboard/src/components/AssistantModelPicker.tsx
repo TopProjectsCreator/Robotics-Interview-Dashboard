@@ -344,6 +344,7 @@ export function AssistantModelPicker({
   const [internalExposure, setInternalExposure] = useState<AssistantToolExposureMode>(() => loadToolExposure());
   const toolExposure = controlledExposure ?? internalExposure;
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [activeSettingsTab, setActiveSettingsTab] = useState<"tools" | "settings">("settings");
   const [skillsExpanded, setSkillsExpanded] = useState(false);
   const disabledTools = useMemo(
     () => normalizeDisabledTools(controlledDisabled ?? internalDisabled),
@@ -497,37 +498,147 @@ export function AssistantModelPicker({
                     : "Private to your account"}
                 </p>
               </div>
-              {canManageAssistantTools && <div className="assistant-tools-head-actions" onClickCapture={collapseSkillsForToolInteraction}>
-                <button
-                  type="button"
-                  className="assistant-tools-link"
-                  onClick={() => updateDisabled([])}
-                  disabled={disabledTools.length === 0}
-                >
-                  Enable all
-                </button>
-                <button
-                  type="button"
-                  className="assistant-tools-link"
-                  onClick={() => updateDisabled(readOnlyDisabledTools)}
-                  disabled={readOnlyDisabledTools.every((name) => disabledSet.has(name))}
-                >
-                  Read-only
-                </button>
-              </div>}
             </div>
             {canManageAssistantTools && (
-              <AssistantToolGroups
-                disabledSet={disabledSet}
-                dynamicToolNames={dynamicToolNames}
-                dynamicTools={dynamicTools}
-                dynamicToolsError={dynamicToolsError}
-                onToolToggle={toggleTool}
-                onGroupToggle={toggleGroup}
-                onInteraction={collapseSkillsForToolInteraction}
-              />
+              <div className="assistant-settings-tabs" role="tablist" aria-label="Assistant settings sections" data-testid="assistant-settings-tabs">
+                <button
+                  type="button"
+                  id="assistant-settings-tab-settings"
+                  role="tab"
+                  aria-selected={activeSettingsTab === "settings"}
+                  aria-controls="assistant-settings-panel-settings"
+                  tabIndex={activeSettingsTab === "settings" ? 0 : -1}
+                  className="assistant-settings-tab"
+                  onClick={() => setActiveSettingsTab("settings")}
+                  onKeyDown={(event) => {
+                    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                    event.preventDefault();
+                    const nextTab = event.key === "Home"
+                      ? "tools"
+                      : event.key === "End"
+                        ? "settings"
+                        : activeSettingsTab === "tools" ? "settings" : "tools";
+                    setActiveSettingsTab(nextTab);
+                    document.getElementById(`assistant-settings-tab-${nextTab}`)?.focus();
+                  }}
+                  data-testid="assistant-settings-tab-settings"
+                >
+                  Other settings
+                </button>
+                <button
+                  type="button"
+                  id="assistant-settings-tab-tools"
+                  role="tab"
+                  aria-selected={activeSettingsTab === "tools"}
+                  aria-controls="assistant-settings-panel-tools"
+                  tabIndex={activeSettingsTab === "tools" ? 0 : -1}
+                  className="assistant-settings-tab"
+                  onClick={() => setActiveSettingsTab("tools")}
+                  onKeyDown={(event) => {
+                    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                    event.preventDefault();
+                    const nextTab = event.key === "Home"
+                      ? "tools"
+                      : event.key === "End"
+                        ? "settings"
+                        : activeSettingsTab === "tools" ? "settings" : "tools";
+                    setActiveSettingsTab(nextTab);
+                    document.getElementById(`assistant-settings-tab-${nextTab}`)?.focus();
+                  }}
+                  data-testid="assistant-settings-tab-tools"
+                >
+                  Tool permissions
+                </button>
+              </div>
             )}
-            <div className="assistant-settings-content" data-testid="assistant-settings-content">
+            <div className="assistant-settings-views">
+            {canManageAssistantTools && (
+              <section
+                id="assistant-settings-panel-tools"
+                role="tabpanel"
+                aria-labelledby="assistant-settings-tab-tools"
+                hidden={activeSettingsTab !== "tools"}
+                className="assistant-settings-panel assistant-tools-panel"
+                data-testid="assistant-settings-panel-tools"
+              >
+                <div className="assistant-tools-panel-head">
+                  <div>
+                    <h3 className="assistant-settings-panel-title">Tool permissions</h3>
+                    <p className="assistant-tools-subtitle">Choose which tools the assistant can use.</p>
+                  </div>
+                  <div className="assistant-tools-head-actions" onClickCapture={collapseSkillsForToolInteraction}>
+                    <button
+                      type="button"
+                      className="assistant-tools-link"
+                      onClick={() => updateDisabled([])}
+                      disabled={disabledTools.length === 0}
+                    >
+                      Enable all
+                    </button>
+                    <button
+                      type="button"
+                      className="assistant-tools-link"
+                      onClick={() => updateDisabled(readOnlyDisabledTools)}
+                      disabled={readOnlyDisabledTools.every((name) => disabledSet.has(name))}
+                    >
+                      Read-only
+                    </button>
+                  </div>
+                </div>
+                <AssistantToolGroups
+                  disabledSet={disabledSet}
+                  dynamicToolNames={dynamicToolNames}
+                  dynamicTools={dynamicTools}
+                  dynamicToolsError={dynamicToolsError}
+                  onToolToggle={toggleTool}
+                  onGroupToggle={toggleGroup}
+                  onInteraction={collapseSkillsForToolInteraction}
+                />
+                <section className="assistant-tool-exposure" aria-label="Tool exposure" data-testid="assistant-tool-exposure">
+                  <div className="assistant-onshape-setting-copy">
+                    <p className="assistant-onshape-setting-title">Tool exposure <span className="assistant-tool-exposure-beta">beta</span></p>
+                    <p className="assistant-onshape-setting-status">
+                      {toolExposure === "execute"
+                        ? "Scripted: the assistant only sees execute_workspace_tools and calls every workspace tool through scripts."
+                        : "Direct: every workspace tool except execute_workspace_tools is exposed to the assistant."}
+                    </p>
+                  </div>
+                  <div className="assistant-tool-exposure-toggle" role="radiogroup" aria-label="Tool exposure mode">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={toolExposure === "direct"}
+                      className={toolExposure === "direct" ? "assistant-tool-exposure-option active" : "assistant-tool-exposure-option"}
+                      onClick={() => updateExposure("direct")}
+                      data-testid="assistant-tool-exposure-direct"
+                    >
+                      Direct
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={toolExposure === "execute"}
+                      className={toolExposure === "execute" ? "assistant-tool-exposure-option active" : "assistant-tool-exposure-option"}
+                      onClick={() => updateExposure("execute")}
+                      data-testid="assistant-tool-exposure-execute"
+                    >
+                      Scripted (beta)
+                    </button>
+                  </div>
+                </section>
+              </section>
+            )}
+            <div
+              id={canManageAssistantTools ? "assistant-settings-panel-settings" : undefined}
+              role={canManageAssistantTools ? "tabpanel" : undefined}
+              aria-labelledby={canManageAssistantTools ? "assistant-settings-tab-settings" : undefined}
+              hidden={canManageAssistantTools && activeSettingsTab !== "settings"}
+              className="assistant-settings-panel assistant-settings-content"
+              data-testid="assistant-settings-content"
+            >
+            <h3 className="assistant-settings-panel-title">
+              {canManageAssistantTools ? "Other assistant settings" : "Your connections and skills"}
+            </h3>
             {!canManageAssistantTools && (
               <p className="assistant-tools-subtitle">Only you can use these connections. Provider credentials are not shared with your team.</p>
             )}
@@ -549,40 +660,6 @@ export function AssistantModelPicker({
                   <AlarmClock size={16} aria-hidden="true" />
                   <span>Manage recurring tasks</span>
                 </Link>
-              </section>
-            )}
-            {canManageAssistantTools && (
-              <section className="assistant-tool-exposure" aria-label="Tool exposure" data-testid="assistant-tool-exposure">
-                <div className="assistant-onshape-setting-copy">
-                  <p className="assistant-onshape-setting-title">Tool exposure <span className="assistant-tool-exposure-beta">beta</span></p>
-                  <p className="assistant-onshape-setting-status">
-                    {toolExposure === "execute"
-                      ? "Scripted: the assistant only sees execute_workspace_tools and calls every workspace tool through scripts."
-                      : "Direct: every workspace tool except execute_workspace_tools is exposed to the assistant."}
-                  </p>
-                </div>
-                <div className="assistant-tool-exposure-toggle" role="radiogroup" aria-label="Tool exposure mode">
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={toolExposure === "direct"}
-                    className={toolExposure === "direct" ? "assistant-tool-exposure-option active" : "assistant-tool-exposure-option"}
-                    onClick={() => updateExposure("direct")}
-                    data-testid="assistant-tool-exposure-direct"
-                  >
-                    Direct
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={toolExposure === "execute"}
-                    className={toolExposure === "execute" ? "assistant-tool-exposure-option active" : "assistant-tool-exposure-option"}
-                    onClick={() => updateExposure("execute")}
-                    data-testid="assistant-tool-exposure-execute"
-                  >
-                    Scripted (beta)
-                  </button>
-                </div>
               </section>
             )}
             {canManageAssistantPolicy && <section className="assistant-model-policy" aria-label="Team model policy" data-testid="assistant-model-policy">
@@ -922,6 +999,7 @@ export function AssistantModelPicker({
               dynamicTools={dynamicTools}
             />
             {canManageAssistantTools && <AssistantMemoryManager teamId={teamId} />}
+            </div>
             </div>
           </PopoverContent>
         </Popover>
