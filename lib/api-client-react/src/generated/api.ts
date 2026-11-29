@@ -62,6 +62,9 @@ import type {
   AssistantSkillInput,
   AssistantSkillList,
   AssistantSkillUpdate,
+  AssistantTeamMemory,
+  AssistantTeamMemoryInput,
+  AssistantTeamMemoryList,
   AssistantToolPolicy,
   AssistantToolPolicyInput,
   AssistantUsageReport,
@@ -12667,6 +12670,297 @@ export const useDeleteAssistantSkill = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getDeleteAssistantSkillMutationOptions(options));
+    }
+
+export const getListAssistantTeamMemoryUrl = () => {
+
+
+
+
+  return `/api/assistant/memory`
+}
+
+/**
+ * @summary List remembered facts and recent memory audit events for the current team
+ */
+export const listAssistantTeamMemory = async ( options?: Parameters<typeof customFetch>[1]): Promise<AssistantTeamMemoryList> => {
+
+  return customFetch<AssistantTeamMemoryList>(getListAssistantTeamMemoryUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAssistantTeamMemoryQueryKey = () => {
+    return [
+    `/api/assistant/memory`
+    ] as const;
+    }
+
+
+export const getListAssistantTeamMemoryQueryOptions = <TData = Awaited<ReturnType<typeof listAssistantTeamMemory>>, TError = ErrorType<ErrorResponse>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listAssistantTeamMemory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAssistantTeamMemoryQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAssistantTeamMemory>>> = ({ signal }) => listAssistantTeamMemory({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAssistantTeamMemory>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListAssistantTeamMemoryQueryResult = NonNullable<Awaited<ReturnType<typeof listAssistantTeamMemory>>>
+export type ListAssistantTeamMemoryQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary List remembered facts and recent memory audit events for the current team
+ */
+
+export function useListAssistantTeamMemory<TData = Awaited<ReturnType<typeof listAssistantTeamMemory>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listAssistantTeamMemory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListAssistantTeamMemoryQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateAssistantTeamMemoryUrl = () => {
+
+
+
+
+  return `/api/assistant/memory`
+}
+
+/**
+ * @summary Remember an explicitly provided team fact
+ */
+export const createAssistantTeamMemory = async (assistantTeamMemoryInput: AssistantTeamMemoryInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantTeamMemory> => {
+
+  return customFetch<AssistantTeamMemory>(getCreateAssistantTeamMemoryUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantTeamMemoryInput)
+  }
+);}
+
+
+
+
+
+export const getCreateAssistantTeamMemoryMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAssistantTeamMemory>>, TError,{data: BodyType<AssistantTeamMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createAssistantTeamMemory>>, TError,{data: BodyType<AssistantTeamMemoryInput>}, TContext> => {
+
+const mutationKey = ['createAssistantTeamMemory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAssistantTeamMemory>>, {data: BodyType<AssistantTeamMemoryInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAssistantTeamMemory(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAssistantTeamMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof createAssistantTeamMemory>>>
+    export type CreateAssistantTeamMemoryMutationBody = BodyType<AssistantTeamMemoryInput>
+    export type CreateAssistantTeamMemoryMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Remember an explicitly provided team fact
+ */
+export const useCreateAssistantTeamMemory = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAssistantTeamMemory>>, TError,{data: BodyType<AssistantTeamMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createAssistantTeamMemory>>,
+        TError,
+        {data: BodyType<AssistantTeamMemoryInput>},
+        TContext
+      > => {
+      return useMutation(getCreateAssistantTeamMemoryMutationOptions(options));
+    }
+
+export const getUpdateAssistantTeamMemoryUrl = (memoryId: string,) => {
+
+
+
+
+  return `/api/assistant/memory/${memoryId}`
+}
+
+/**
+ * @summary Update a remembered fact in the current team
+ */
+export const updateAssistantTeamMemory = async (memoryId: string,
+    assistantTeamMemoryInput: AssistantTeamMemoryInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantTeamMemory> => {
+
+  return customFetch<AssistantTeamMemory>(getUpdateAssistantTeamMemoryUrl(memoryId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantTeamMemoryInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateAssistantTeamMemoryMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAssistantTeamMemory>>, TError,{memoryId: string;data: BodyType<AssistantTeamMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAssistantTeamMemory>>, TError,{memoryId: string;data: BodyType<AssistantTeamMemoryInput>}, TContext> => {
+
+const mutationKey = ['updateAssistantTeamMemory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAssistantTeamMemory>>, {memoryId: string;data: BodyType<AssistantTeamMemoryInput>}> = (props) => {
+          const {memoryId,data} = props ?? {};
+
+          return  updateAssistantTeamMemory(memoryId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAssistantTeamMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof updateAssistantTeamMemory>>>
+    export type UpdateAssistantTeamMemoryMutationBody = BodyType<AssistantTeamMemoryInput>
+    export type UpdateAssistantTeamMemoryMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Update a remembered fact in the current team
+ */
+export const useUpdateAssistantTeamMemory = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAssistantTeamMemory>>, TError,{memoryId: string;data: BodyType<AssistantTeamMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateAssistantTeamMemory>>,
+        TError,
+        {memoryId: string;data: BodyType<AssistantTeamMemoryInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateAssistantTeamMemoryMutationOptions(options));
+    }
+
+export const getDeleteAssistantTeamMemoryUrl = (memoryId: string,) => {
+
+
+
+
+  return `/api/assistant/memory/${memoryId}`
+}
+
+/**
+ * @summary Forget a remembered fact from the current team
+ */
+export const deleteAssistantTeamMemory = async (memoryId: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteAssistantTeamMemoryUrl(memoryId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAssistantTeamMemoryMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAssistantTeamMemory>>, TError,{memoryId: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAssistantTeamMemory>>, TError,{memoryId: string}, TContext> => {
+
+const mutationKey = ['deleteAssistantTeamMemory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAssistantTeamMemory>>, {memoryId: string}> = (props) => {
+          const {memoryId} = props ?? {};
+
+          return  deleteAssistantTeamMemory(memoryId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAssistantTeamMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAssistantTeamMemory>>>
+
+    export type DeleteAssistantTeamMemoryMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Forget a remembered fact from the current team
+ */
+export const useDeleteAssistantTeamMemory = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAssistantTeamMemory>>, TError,{memoryId: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof deleteAssistantTeamMemory>>,
+        TError,
+        {memoryId: string},
+        TContext
+      > => {
+      return useMutation(getDeleteAssistantTeamMemoryMutationOptions(options));
     }
 
 export const getGetCustomMcpConnectionUrl = () => {

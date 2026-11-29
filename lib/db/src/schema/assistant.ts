@@ -109,6 +109,32 @@ export const assistantSkillsTable = pgTable("assistant_skills", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const assistantTeamMemoriesTable = pgTable("assistant_team_memories", {
+  id: text("id").primaryKey(),
+  teamId: text("team_id").notNull(),
+  title: text("title").notNull(),
+  content: text("content").notNull(),
+  createdBy: text("created_by").notNull(),
+  updatedBy: text("updated_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("assistant_team_memories_team_updated_idx").on(table.teamId, table.updatedAt),
+]);
+
+export const assistantTeamMemoryAuditTable = pgTable("assistant_team_memory_audit", {
+  id: text("id").primaryKey(),
+  teamId: text("team_id").notNull(),
+  memoryId: text("memory_id").notNull(),
+  action: text("action").notNull(),
+  actorId: text("actor_id").notNull(),
+  actorName: text("actor_name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("assistant_team_memory_audit_team_created_idx").on(table.teamId, table.createdAt),
+  index("assistant_team_memory_audit_memory_idx").on(table.teamId, table.memoryId, table.createdAt),
+]);
+
 export const assistantModelPoliciesTable = pgTable("assistant_model_policies", {
   teamId: text("team_id").primaryKey(),
   defaultModel: text("default_model").notNull(),

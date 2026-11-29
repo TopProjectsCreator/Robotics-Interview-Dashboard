@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import express, { Router, type IRouter, type Request, type Response as ExpressResponse } from "express";
-import { assistantBuilderRunsTable, assistantBuilderSubagentsTable, assistantConversationSharesTable, assistantConversationsTable, assistantMessagesTable, assistantPromptRunsTable, assistantSkillsTable, chatChannelMembersTable, chatChannelsTable, chatCustomEmojisTable, chatMessageReadsTable, chatMessageReactionsTable, chatPollsTable, chatPollVotesTable, chatProductivitySettingsTable, chatProductivitySnapshotsTable, dashboardChartsTable, db, DEFAULT_TEAM_ID, pool, applicantsTable, displaySettingsTable, importsTable, chatSettingsTable, interviewChatMessagesTable, interviewQueueTable, interviewWhiteboardsTable, presenceHeartbeatsTable, scheduledChatMessagesTable, seatingSettingsTable, interviewerAccountsTable, runWithInstance, type DbInstance } from "@workspace/db";
+import express, { Router, type IRouter, type NextFunction, type Request, type Response as ExpressResponse } from "express";
+import { assistantBuilderRunsTable, assistantBuilderSubagentsTable, assistantConversationSharesTable, assistantConversationsTable, assistantMessagesTable, assistantPromptRunsTable, assistantSkillsTable, assistantTeamMemoriesTable, assistantTeamMemoryAuditTable, chatChannelMembersTable, chatChannelsTable, chatCustomEmojisTable, chatMessageReadsTable, chatMessageReactionsTable, chatPollsTable, chatPollVotesTable, chatProductivitySettingsTable, chatProductivitySnapshotsTable, dashboardChartsTable, db, DEFAULT_TEAM_ID, pool, applicantsTable, displaySettingsTable, importsTable, chatSettingsTable, interviewChatMessagesTable, interviewQueueTable, interviewWhiteboardsTable, presenceHeartbeatsTable, scheduledChatMessagesTable, seatingSettingsTable, interviewerAccountsTable, runWithInstance, type DbInstance } from "@workspace/db";
 import * as dbRuntime from "@workspace/db";
 import { assistantToolPoliciesTable, teamRolesTable } from "@workspace/db/schema";
 import { activeTeamDatabaseInstance } from "../lib/activeTeamDatabase";
@@ -124,6 +124,13 @@ import {
   UpdateAssistantSkillBody,
   UpdateAssistantSkillResponse,
   DeleteAssistantSkillParams,
+  ListAssistantTeamMemoryResponse,
+  CreateAssistantTeamMemoryBody,
+  CreateAssistantTeamMemoryResponse,
+  UpdateAssistantTeamMemoryParams,
+  UpdateAssistantTeamMemoryBody,
+  UpdateAssistantTeamMemoryResponse,
+  DeleteAssistantTeamMemoryParams,
   ListAssistantConversationsResponse,
   RenameAssistantConversationBody,
   RenameAssistantConversationParams,
@@ -232,6 +239,11 @@ import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or } f
 import { authenticatedInterviewerId, createInterviewerSession, requestAdminSession, requestTeamId, requireAdmin, requireCoordinator, requireStaff } from "../middlewares/adminAuth";
 import { accountById } from "../lib/interviewerAccounts";
 import { isAdminRole } from "../lib/roles";
+import {
+  TEAM_ASSISTANT_MEMORY_MAX_ENTRIES,
+  formatUntrustedTeamAssistantMemory,
+  validateTeamAssistantMemory,
+} from "../lib/teamAssistantMemory";
 import { checkAiMentionAllowed, checkDuplicatePost, checkPostAllowed, recordPost } from "../lib/spamGuard";
 import { applicantVersion, displaySettingsVersion, notModified, queueVersion, sendVersioned } from "../lib/httpCache";
 import { teamFilter, teamSqlCondition } from "../lib/teams";
@@ -2177,6 +2189,17 @@ async function getEnabledAssistantSkills(teamId: string): Promise<AssistantSkill
   return withoutBlockedGithubSkills(skills, integrationPolicy);
 }
 
+async function getTeamAssistantMemoryContext(teamId: string): Promise<string> {
+  const entries = await db.select({
+    title: assistantTeamMemoriesTable.title,
+    content: assistantTeamMemoriesTable.content,
+  }).from(assistantTeamMemoriesTable)
+    .where(eq(assistantTeamMemoriesTable.teamId, teamId))
+    .orderBy(desc(assistantTeamMemoriesTable.updatedAt))
+    .limit(TEAM_ASSISTANT_MEMORY_MAX_ENTRIES);
+  return formatUntrustedTeamAssistantMemory(entries);
+}
+
 function assistantToolsForRequest(
   disabled: Set<string>,
   onshapeTools: OnshapeMcpTool[] = [],
@@ -2251,6 +2274,7 @@ function buildAssistantBaseMessages(options: {
   previousMessages: { question: string; answer: string }[];
   userMessage: string;
   toolExposure?: AssistantToolExposureMode;
+  teamMemoryContext?: string;
 }): AssistantThreadMessage[] {
   const systemMessages: AssistantThreadMessage[] = [];
   if (options.mcpOnly) {
@@ -2267,6 +2291,9 @@ function buildAssistantBaseMessages(options: {
     }
     if (options.disabledNotice) {
       systemMessages.push({ role: "system", content: options.disabledNotice });
+    }
+    if (options.teamMemoryContext) {
+      systemMessages.push({ role: "system", content: options.teamMemoryContext });
     }
     if (!options.partsMode) {
       systemMessages.push({
@@ -8900,6 +8927,7 @@ async function generateAssistantAnswer(options: GenerateAssistantAnswerOptions):
       ? `\n\n${formatSearchResults(webOutcome)}`
       : "\n\n(Live web search came up empty; answer from what your tools returned and say the web check failed.)";
   }
+  const teamMemoryContext = options.mcpOnly ? "" : await getTeamAssistantMemoryContext(teamId);
   const baseMessages = buildAssistantBaseMessages({
     mcpOnly: options.mcpOnly === true,
     partsMode: false,
@@ -8911,6 +8939,7 @@ async function generateAssistantAnswer(options: GenerateAssistantAnswerOptions):
     customMcpTools,
     previousMessages,
     toolExposure,
+    teamMemoryContext,
     userMessage: assistantUserPrompt({
       question,
       liveWebContext,
@@ -10524,6 +10553,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
       ? `\n\n${formatSearchResults(webOutcome)}`
       : "\n\n(Live web search came up empty; answer from what your tools returned and say the web check failed.)";
   }
+  const teamMemoryContext = mcpOnly ? "" : await getTeamAssistantMemoryContext(teamId);
   const baseMessages = buildAssistantBaseMessages({
     mcpOnly,
     partsMode,
@@ -10535,6 +10565,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
     customMcpTools,
     previousMessages,
     toolExposure,
+    teamMemoryContext,
     userMessage: assistantUserPrompt({
       question: parsed.data.question,
       liveWebContext,
@@ -12129,6 +12160,190 @@ router.get("/assistant/config", requireAdmin, async (req, res): Promise<void> =>
       error: error instanceof Error ? error.message : "The assistant model configuration is unavailable.",
     });
   }
+});
+
+function requireAssistantTeamMemoryCoordinator(req: Request, res: ExpressResponse, next: NextFunction): void {
+  requireCoordinator(req, res, () => {
+    const accountId = authenticatedInterviewerId(req);
+    if (!accountId) {
+      res.status(401).json({ error: "Authentication required." });
+      return;
+    }
+    void accountById(accountId, req).then((account) => {
+      if (!account || !isAdminRole(account.role)) {
+        res.status(403).json({ error: "Only team coordinators can manage assistant memory." });
+        return;
+      }
+      next();
+    }).catch((error) => {
+      req.log.error({ err: error }, "Assistant memory authorization failed");
+      res.status(503).json({ error: "Authentication is temporarily unavailable." });
+    });
+  });
+}
+
+async function assistantTeamMemoryActor(req: Request): Promise<{ id: string; name: string } | null> {
+  const accountId = authenticatedInterviewerId(req);
+  if (!accountId) return null;
+  const account = await accountById(accountId, req);
+  if (!account || !isAdminRole(account.role)) return null;
+  return { id: account.id, name: account.displayName.slice(0, 80) };
+}
+
+router.get("/assistant/memory", requireAssistantTeamMemoryCoordinator, async (req, res): Promise<void> => {
+  const teamId = await requestTeamId(req);
+  const [items, audit] = await Promise.all([
+    db.select({
+      id: assistantTeamMemoriesTable.id,
+      title: assistantTeamMemoriesTable.title,
+      content: assistantTeamMemoriesTable.content,
+      createdAt: assistantTeamMemoriesTable.createdAt,
+      updatedAt: assistantTeamMemoriesTable.updatedAt,
+    }).from(assistantTeamMemoriesTable)
+      .where(eq(assistantTeamMemoriesTable.teamId, teamId))
+      .orderBy(desc(assistantTeamMemoriesTable.updatedAt))
+      .limit(TEAM_ASSISTANT_MEMORY_MAX_ENTRIES),
+    db.select({
+      id: assistantTeamMemoryAuditTable.id,
+      memoryId: assistantTeamMemoryAuditTable.memoryId,
+      action: assistantTeamMemoryAuditTable.action,
+      actorId: assistantTeamMemoryAuditTable.actorId,
+      actorName: assistantTeamMemoryAuditTable.actorName,
+      createdAt: assistantTeamMemoryAuditTable.createdAt,
+    }).from(assistantTeamMemoryAuditTable)
+      .where(eq(assistantTeamMemoryAuditTable.teamId, teamId))
+      .orderBy(desc(assistantTeamMemoryAuditTable.createdAt))
+      .limit(100),
+  ]);
+  res.json(ListAssistantTeamMemoryResponse.parse({ items, audit }));
+});
+
+router.post("/assistant/memory", requireAssistantTeamMemoryCoordinator, async (req, res): Promise<void> => {
+  const body = CreateAssistantTeamMemoryBody.safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({ error: body.error.message });
+    return;
+  }
+  const validated = validateTeamAssistantMemory(body.data.title, body.data.content);
+  if (!validated.ok) {
+    res.status(400).json({ error: validated.error });
+    return;
+  }
+  const actor = await assistantTeamMemoryActor(req);
+  if (!actor) {
+    res.status(401).json({ error: "Authentication required." });
+    return;
+  }
+  const teamId = await requestTeamId(req);
+  const existing = await db.select({ id: assistantTeamMemoriesTable.id })
+    .from(assistantTeamMemoriesTable)
+    .where(eq(assistantTeamMemoriesTable.teamId, teamId))
+    .limit(TEAM_ASSISTANT_MEMORY_MAX_ENTRIES);
+  if (existing.length >= TEAM_ASSISTANT_MEMORY_MAX_ENTRIES) {
+    res.status(400).json({ error: `A team can keep up to ${TEAM_ASSISTANT_MEMORY_MAX_ENTRIES} memory entries.` });
+    return;
+  }
+  const row = await db.transaction(async (tx) => {
+    const [created] = await tx.insert(assistantTeamMemoriesTable).values({
+      id: randomUUID(),
+      teamId,
+      title: validated.value.title,
+      content: validated.value.content,
+      createdBy: actor.id,
+      updatedBy: actor.id,
+    }).returning();
+    await tx.insert(assistantTeamMemoryAuditTable).values({
+      id: randomUUID(),
+      teamId,
+      memoryId: created.id,
+      action: "created",
+      actorId: actor.id,
+      actorName: actor.name,
+    });
+    return created;
+  });
+  res.status(201).json(CreateAssistantTeamMemoryResponse.parse(row));
+});
+
+router.patch("/assistant/memory/:memoryId", requireAssistantTeamMemoryCoordinator, async (req, res): Promise<void> => {
+  const params = UpdateAssistantTeamMemoryParams.safeParse(req.params);
+  const body = UpdateAssistantTeamMemoryBody.safeParse(req.body);
+  if (!params.success || !body.success) {
+    res.status(400).json({ error: "Provide a valid memory id, title, and team fact." });
+    return;
+  }
+  const validated = validateTeamAssistantMemory(body.data.title, body.data.content);
+  if (!validated.ok) {
+    res.status(400).json({ error: validated.error });
+    return;
+  }
+  const actor = await assistantTeamMemoryActor(req);
+  if (!actor) {
+    res.status(401).json({ error: "Authentication required." });
+    return;
+  }
+  const teamId = await requestTeamId(req);
+  const result = await db.transaction(async (tx) => {
+    const [updated] = await tx.update(assistantTeamMemoriesTable).set({
+      title: validated.value.title,
+      content: validated.value.content,
+      updatedBy: actor.id,
+      updatedAt: new Date(),
+    }).where(and(
+      eq(assistantTeamMemoriesTable.id, params.data.memoryId),
+      eq(assistantTeamMemoriesTable.teamId, teamId),
+    )).returning();
+    if (!updated) return undefined;
+    await tx.insert(assistantTeamMemoryAuditTable).values({
+      id: randomUUID(),
+      teamId,
+      memoryId: updated.id,
+      action: "updated",
+      actorId: actor.id,
+      actorName: actor.name,
+    });
+    return updated;
+  });
+  if (!result) {
+    res.status(404).json({ error: "Assistant memory not found in this team." });
+    return;
+  }
+  res.json(UpdateAssistantTeamMemoryResponse.parse(result));
+});
+
+router.delete("/assistant/memory/:memoryId", requireAssistantTeamMemoryCoordinator, async (req, res): Promise<void> => {
+  const params = DeleteAssistantTeamMemoryParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const actor = await assistantTeamMemoryActor(req);
+  if (!actor) {
+    res.status(401).json({ error: "Authentication required." });
+    return;
+  }
+  const teamId = await requestTeamId(req);
+  const deleted = await db.transaction(async (tx) => {
+    const [row] = await tx.delete(assistantTeamMemoriesTable).where(and(
+      eq(assistantTeamMemoriesTable.id, params.data.memoryId),
+      eq(assistantTeamMemoriesTable.teamId, teamId),
+    )).returning({ id: assistantTeamMemoriesTable.id });
+    if (!row) return false;
+    await tx.insert(assistantTeamMemoryAuditTable).values({
+      id: randomUUID(),
+      teamId,
+      memoryId: row.id,
+      action: "deleted",
+      actorId: actor.id,
+      actorName: actor.name,
+    });
+    return true;
+  });
+  if (!deleted) {
+    res.status(404).json({ error: "Assistant memory not found in this team." });
+    return;
+  }
+  res.status(204).send();
 });
 
 router.get("/assistant/skills", requireCoordinator, async (req, res): Promise<void> => {

@@ -771,6 +771,9 @@ async function createHarness(t) {
   mock.module("@workspace/db", {
     namedExports: {
       DEFAULT_TEAM_ID: "default",
+      assistantTeamMemoriesTable: {},
+      assistantTeamMemoryAuditTable: {},
+      db: {},
       pool,
       runWithInstance: (_instance, task) => task(),
       hasSecondary: () => false,

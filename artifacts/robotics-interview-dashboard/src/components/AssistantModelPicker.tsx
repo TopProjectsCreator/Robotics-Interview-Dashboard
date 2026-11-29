@@ -11,6 +11,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AssistantSkillManager } from "./AssistantSkillManager";
+import { AssistantMemoryManager } from "./AssistantMemoryManager";
 import {
   ALL_ASSISTANT_TOOL_NAMES,
   ASSISTANT_TOOL_GROUPS,
@@ -63,6 +64,7 @@ export type AssistantIntegrationPolicyView = {
 type AssistantModelPickerProps = {
   model: string;
   models: AssistantModelOption[];
+  teamId?: string;
   loading: boolean;
   error: boolean;
   onChange: (model: string) => void;
@@ -241,6 +243,7 @@ function AssistantToolGroups({
 export function AssistantModelPicker({
   model,
   models,
+  teamId,
   loading,
   error,
   onChange,
@@ -918,6 +921,7 @@ export function AssistantModelPicker({
               onExpandedChange={setSkillsExpanded}
               dynamicTools={dynamicTools}
             />}
+            {canManageAssistantTools && <AssistantMemoryManager teamId={teamId} />}
             </div>
           </PopoverContent>
         </Popover>

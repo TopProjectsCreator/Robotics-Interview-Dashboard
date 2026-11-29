@@ -40,8 +40,9 @@ test("interviews are legacy and only used on explicit request", () => {
 
 test("the system prompt says workspace data is only available through tools", () => {
   const prompt = assistantSystemPrompt();
-  assert.ok(prompt.includes("No workspace data is preloaded"), "the prompt should state that no records are preloaded");
-  assert.ok(prompt.includes("you see them only when a tool returns them"), "the prompt should state that tools are the only source of records");
+  assert.ok(prompt.includes("No applicant or workspace records are preloaded"), "the prompt should state that no records are preloaded");
+  assert.ok(prompt.includes("you see those records only when a tool returns them"), "the prompt should state that tools are the source of records");
+  assert.ok(prompt.includes("The separately labeled team memory is the only other context"));
   assert.ok(prompt.includes("Never guess names, scores, stock levels, file contents, or ids"), "the prompt should forbid guessing record values");
 });
 
@@ -63,6 +64,17 @@ test("the assistant route no longer pastes applicant records into the prompt", a
   assert.ok(!source.includes("Applicant records:"), "the route must not paste applicant records into the prompt");
   assert.ok(source.includes("assistantUserPrompt("), "the route must build the user turn with the shared prompt helper");
   assert.ok(source.includes("assistantSystemPrompt()"), "the route must use the shared system prompt");
+});
+
+test("bounded team memory reaches streaming and non-streaming context as untrusted data", async () => {
+  const source = await readFile(routePath, "utf8");
+  const prompt = assistantSystemPrompt();
+  assert.ok(prompt.includes("Team memory: list_team_memory, remember_team_memory, and forget_team_memory"));
+  assert.ok(prompt.includes("Never save details automatically from a conversation or workspace record"));
+  assert.ok(source.includes("async function getTeamAssistantMemoryContext(teamId: string)"));
+  assert.match(source, /assistantTeamMemoriesTable\.title[\s\S]*assistantTeamMemoriesTable\.content/);
+  assert.equal((source.match(/teamMemoryContext,/g) ?? []).length, 2, "both response modes must pass the same team memory context");
+  assert.match(source, /if \(options\.teamMemoryContext\) \{\s*systemMessages\.push\(\{ role: "system", content: options\.teamMemoryContext \}\)/);
 });
 
 test("assistant prompt queue contracts accept persisted statuses and reject unknown ones", () => {

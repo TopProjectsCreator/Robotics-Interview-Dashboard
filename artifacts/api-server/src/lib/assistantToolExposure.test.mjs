@@ -16,7 +16,14 @@ registerHooks({
   },
 });
 
-mock.module("@workspace/db", { namedExports: { DEFAULT_TEAM_ID: "default", pool: { query: async () => ({ rows: [], rowCount: 0 }) }, runWithInstance: (_instance, fn) => fn() } });
+mock.module("@workspace/db", { namedExports: {
+  DEFAULT_TEAM_ID: "default",
+  assistantTeamMemoriesTable: {},
+  assistantTeamMemoryAuditTable: {},
+  db: {},
+  pool: { query: async () => ({ rows: [], rowCount: 0 }) },
+  runWithInstance: (_instance, fn) => fn(),
+} });
 mock.module("@workspace/integrations-openai-ai-server", { namedExports: { openai: { chat: { completions: { create: async () => ({ choices: [{ message: { content: "{}" } }] }) } } } } });
 mock.module("./codeCollaboration", { namedExports: { applyCodeFileContent: async () => {} } });
 mock.module("./assistantCustomWorkspaceTools", {
@@ -49,7 +56,7 @@ mock.module("./customWorkspaceFilePatch", {
 });
 mock.module("./customWorkspacePreview", {
   namedExports: {
-    getWorkspaceVisualTools: () => ({ capture: async () => ({}) }),
+    getWorkspaceVisualTools: () => ({ capture: async () => ({ screenshot: "", runtimeIssues: [] }) }),
     previewWorkspaceHtml: async () => ({ findings: [] }),
     WORKSPACE_VIEWPORTS: ["desktop", "tablet", "mobile"],
   },
@@ -106,6 +113,16 @@ test("script-excluded tools cover the gateway and interactive-only tools", () =>
 
 test("the workspace catalog contains the gateway tool", () => {
   assert.ok(ASSISTANT_WORKSPACE_TOOLS.some((item) => item.function.name === ASSISTANT_EXECUTE_TOOLS_NAME));
+});
+
+test("team memory tools are available in direct mode and the scripted catalog", () => {
+  const memoryNames = ["list_team_memory", "remember_team_memory", "forget_team_memory"];
+  const catalog = ASSISTANT_WORKSPACE_TOOLS;
+  const direct = splitAssistantToolsByExposure(catalog, "direct");
+  assert.ok(memoryNames.every((name) => direct.exposed.some((item) => item.function.name === name)));
+  const scripted = splitAssistantToolsByExposure(catalog, "execute");
+  assert.deepEqual(scripted.exposed.map((item) => item.function.name), [ASSISTANT_EXECUTE_TOOLS_NAME]);
+  assert.ok(memoryNames.every((name) => scripted.scriptCatalog.some((item) => item.function.name === name)));
 });
 
 test("the route dispatches scripted calls through the shared tool chain", () => {

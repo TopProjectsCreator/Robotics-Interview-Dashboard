@@ -226,39 +226,6 @@ export interface TeamAssessmentResults {
   summaries: TeamAssessmentQuestionSummary[];
 }
 
-export type SettingsAssistantInputLocalSettings = { [key: string]: unknown };
-
-export type SettingsAssistantMessageRole = typeof SettingsAssistantMessageRole[keyof typeof SettingsAssistantMessageRole];
-
-
-export const SettingsAssistantMessageRole = {
-  user: 'user',
-  assistant: 'assistant',
-} as const;
-
-export interface SettingsAssistantMessage {
-  role: SettingsAssistantMessageRole;
-  /** @maxLength 8000 */
-  content: string;
-}
-
-export interface SettingsAssistantInput {
-  /**
-     * @minLength 1
-     * @maxLength 8000
-     */
-  question: string;
-  /** @maxLength 8192 */
-  confirmationToken?: string;
-  localSettings: SettingsAssistantInputLocalSettings;
-  /** @maxItems 20 */
-  history?: SettingsAssistantMessage[];
-}
-
-export interface SettingsAssistantError {
-  error: string;
-}
-
 export type TeamNameRuleMatchType = typeof TeamNameRuleMatchType[keyof typeof TeamNameRuleMatchType];
 
 
@@ -4224,6 +4191,22 @@ export interface SnapshotRestoreResult {
 }
 
 /**
+ * Settings scope runs the same agent engine with a server-enforced settings-only tool allowlist.
+ */
+export type AssistantInputScope = typeof AssistantInputScope[keyof typeof AssistantInputScope];
+
+
+export const AssistantInputScope = {
+  general: 'general',
+  settings: 'settings',
+} as const;
+
+/**
+ * Snapshot of the current browser's local settings, required for settings scope.
+ */
+export type AssistantInputSettingsLocal = { [key: string]: unknown };
+
+/**
  * Optional model-supported reasoning effort. Omit for automatic/default reasoning.
  */
 export type AssistantInputThinkingLevel = typeof AssistantInputThinkingLevel[keyof typeof AssistantInputThinkingLevel];
@@ -4255,11 +4238,9 @@ export type AssistantInputChatContextItem = {
 export interface AssistantInput {
   question: string;
   /** Settings scope runs the same agent engine with a server-enforced settings-only tool allowlist. */
-  scope?: 'general' | 'settings';
+  scope?: AssistantInputScope;
   /** Snapshot of the current browser's local settings, required for settings scope. */
-  settingsLocal?: {
-    [key: string]: unknown;
-  };
+  settingsLocal?: AssistantInputSettingsLocal;
   /**
      * Signed approval token for a pending settings change. Send the question 'confirm' with it.
      * @maxLength 16384
@@ -4599,6 +4580,58 @@ export const AssistantBuilderRunControlInputAction = {
 
 export interface AssistantBuilderRunControlInput {
   action: AssistantBuilderRunControlInputAction;
+}
+
+export interface AssistantTeamMemory {
+  id: string;
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  title: string;
+  /**
+     * @minLength 1
+     * @maxLength 1200
+     */
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AssistantTeamMemoryAuditAction = typeof AssistantTeamMemoryAuditAction[keyof typeof AssistantTeamMemoryAuditAction];
+
+
+export const AssistantTeamMemoryAuditAction = {
+  created: 'created',
+  updated: 'updated',
+  deleted: 'deleted',
+} as const;
+
+export interface AssistantTeamMemoryAudit {
+  id: string;
+  memoryId: string;
+  action: AssistantTeamMemoryAuditAction;
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+}
+
+export interface AssistantTeamMemoryList {
+  items: AssistantTeamMemory[];
+  audit: AssistantTeamMemoryAudit[];
+}
+
+export interface AssistantTeamMemoryInput {
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  title: string;
+  /**
+     * @minLength 1
+     * @maxLength 1200
+     */
+  content: string;
 }
 
 export interface AssistantSkill {

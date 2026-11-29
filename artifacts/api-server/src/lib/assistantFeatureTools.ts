@@ -54,6 +54,10 @@ const SKIP_OPERATIONS = new Set([
   "login", "logout", "refreshSession", "registerPasskey", "verifyEventPasscode",
   "createTeam", "deleteTeam", "resetAllPasswords", "startCustomMcpConnection",
   "finishCustomMcpAuthorization", "startOnshapeAuthorization", "finishOnshapeAuthorization",
+  // These endpoints exist for the coordinator settings UI; the assistant has
+  // explicit intent-checked memory tools instead of generic CRUD capabilities.
+  "list_assistant_team_memory", "create_assistant_team_memory",
+  "update_assistant_team_memory", "delete_assistant_team_memory",
 ]);
 const METHODS = new Set(["get", "post", "put", "patch", "delete"]);
 

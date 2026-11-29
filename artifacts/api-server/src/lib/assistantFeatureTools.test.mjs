@@ -170,6 +170,32 @@ test("settings checkboxes and activity labels cover every generated tool", () =>
   assert.equal(checkboxNames.size, activityNames.size);
 });
 
+test("team memory OpenAPI endpoints use dedicated intent-checked assistant tools", () => {
+  const spec = readFileSync(new URL("../../../../lib/api-spec/openapi.yaml", import.meta.url), "utf8");
+  for (const operationId of [
+    "listAssistantTeamMemory",
+    "createAssistantTeamMemory",
+    "updateAssistantTeamMemory",
+    "deleteAssistantTeamMemory",
+  ]) assert.ok(spec.includes(`operationId: ${operationId}`), `${operationId} must exist in the API contract`);
+  for (const operationName of [
+    "list_assistant_team_memory",
+    "create_assistant_team_memory",
+    "update_assistant_team_memory",
+    "delete_assistant_team_memory",
+  ]) assert.ok(!declarations.some((item) => item.function.name === operationName), `${operationName} must not expose generic memory CRUD`);
+  const routeSource = readFileSync(new URL("../routes/robotics.ts", import.meta.url), "utf8");
+  assert.ok(routeSource.includes("requireAssistantTeamMemoryCoordinator"));
+  const toolSource = readFileSync(new URL("./assistantWorkspaceTools.ts", import.meta.url), "utf8");
+  assert.ok(toolSource.includes("hasExplicitTeamMemoryIntent"));
+  const settings = readFileSync(new URL("../../../robotics-interview-dashboard/src/components/assistantTools.ts", import.meta.url), "utf8");
+  const activity = readFileSync(new URL("../../../robotics-interview-dashboard/src/App.tsx", import.meta.url), "utf8");
+  for (const dedicatedTool of ["list_team_memory", "remember_team_memory", "forget_team_memory"]) {
+    assert.ok(settings.includes(`name: "${dedicatedTool}"`), `${dedicatedTool} must have a coordinator setting`);
+    assert.ok(activity.includes(`tool === "${dedicatedTool}"`), `${dedicatedTool} needs an activity label`);
+  }
+});
+
 test("embedded catalog stays in sync with the OpenAPI spec", () => {
   const parsed = parseFeatureOperationsFromSpec();
   assert.equal(parsed.length, operations.length, "regenerate the embedded catalog after spec changes");

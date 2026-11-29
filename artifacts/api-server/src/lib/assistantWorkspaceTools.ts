@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { and, desc, eq } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { hasPermission } from "@workspace/api-zod";
 import { teamAssistantAI } from "./teamAssistantAi";
-import { DEFAULT_TEAM_ID, pool, runWithInstance } from "@workspace/db";
+import { DEFAULT_TEAM_ID, assistantTeamMemoriesTable, assistantTeamMemoryAuditTable, db, pool, runWithInstance } from "@workspace/db";
 import { activeTeamDatabaseInstance } from "./activeTeamDatabase";
 import { applyCodeFileContent } from "./codeCollaboration";
 import {
@@ -20,6 +21,12 @@ import { nextAssistantTaskOccurrence, validateAssistantTaskSchedule, type Assist
 import { customWorkspaceDraftId } from "./assistantBuilderJobs";
 import { deleteCustomWorkspace } from "./customWorkspaceDeletion";
 import { permissionsForAccount } from "./teamRoles";
+import { isAdminRole } from "./roles";
+import {
+  hasExplicitTeamMemoryIntent,
+  TEAM_ASSISTANT_MEMORY_MAX_ENTRIES,
+  validateTeamAssistantMemory,
+} from "./teamAssistantMemory";
 import { normalizeCadIcons } from "./cadIconPolicy";
 import {
   applySearchReplace,
@@ -60,6 +67,11 @@ export const ASSISTANT_AUTOMATION_TOOL_NAMES = new Set([
   "read_team_chat_channel_history",
   "send_team_chat_message",
   "create_team_chat_channel",
+]);
+const ASSISTANT_TEAM_MEMORY_TOOL_NAMES = new Set([
+  "list_team_memory",
+  "remember_team_memory",
+  "forget_team_memory",
 ]);
 
 const ASSISTANT_SCHEDULED_SAFE_TOOLS = new Set([
@@ -173,6 +185,27 @@ const tool = (
 });
 
 export const ASSISTANT_WORKSPACE_TOOLS = [
+  tool(
+    "list_team_memory",
+    "List the current team's explicitly saved assistant memories. Coordinator access only; never list or infer another team's memory.",
+    {},
+  ),
+  tool(
+    "remember_team_memory",
+    "Save a team fact only when the coordinator explicitly asks you to remember or save it. Do not save conversation details automatically. Use memoryId only to edit an existing entry returned by list_team_memory. Never store applicant data, contact details, private records, or credentials.",
+    {
+      memoryId: { type: "string", minLength: 1, maxLength: 128 },
+      title: { type: "string", minLength: 1, maxLength: 80 },
+      content: { type: "string", minLength: 1, maxLength: 1200 },
+    },
+    ["title", "content"],
+  ),
+  tool(
+    "forget_team_memory",
+    "Remove one current-team memory only when the coordinator explicitly asks you to forget or remove it. Call list_team_memory first when you need an exact memoryId.",
+    { memoryId: { type: "string", minLength: 1, maxLength: 128 } },
+    ["memoryId"],
+  ),
   assistantTaskTool(
     "create_scheduled_assistant_task",
     "Create a recurring AI workflow as a draft only. Never activate it in the same turn. The assistant must resolve the local time, IANA timezone, cadence, weekdays, and any channel destination, then show the exact schedule and ask the user to activate using the returned confirmation code.",
@@ -799,6 +832,117 @@ export async function runAssistantWorkspaceTool(
   args: Record<string, unknown>,
   context: ToolContext,
 ): Promise<{ content: string; detail: string; imageDataUrl?: string }> {
+  if (ASSISTANT_TEAM_MEMORY_TOOL_NAMES.has(name)) {
+    const account = await chatAccountInTeam(context);
+    if (!account || !isAdminRole(account.role)) {
+      return { content: "Only a coordinator for the active team can access team memory.", detail: "access denied" };
+    }
+    if ((context.disabledTools ?? []).includes(name) ||
+        (context.allowedToolNames && !context.allowedToolNames.includes(name))) {
+      return { content: "This team memory tool is not enabled for this assistant run.", detail: "tool disabled" };
+    }
+    if (name === "list_team_memory") {
+      const entries = await db.select({
+        id: assistantTeamMemoriesTable.id,
+        title: assistantTeamMemoriesTable.title,
+        content: assistantTeamMemoriesTable.content,
+        createdAt: assistantTeamMemoriesTable.createdAt,
+        updatedAt: assistantTeamMemoriesTable.updatedAt,
+      }).from(assistantTeamMemoriesTable)
+        .where(eq(assistantTeamMemoriesTable.teamId, context.teamId))
+        .orderBy(desc(assistantTeamMemoriesTable.updatedAt))
+        .limit(TEAM_ASSISTANT_MEMORY_MAX_ENTRIES);
+      return {
+        content: JSON.stringify({ items: entries }),
+        detail: `listed ${entries.length} team memory entr${entries.length === 1 ? "y" : "ies"}`,
+      };
+    }
+    if (name === "remember_team_memory") {
+      if (!hasExplicitTeamMemoryIntent(context.confirmationText ?? "", "remember")) {
+        return { content: "No memory was saved. Wait until the coordinator explicitly asks to remember or save a team fact.", detail: "explicit request required" };
+      }
+      const validated = validateTeamAssistantMemory(args.title, args.content);
+      if (!validated.ok) return { content: validated.error, detail: "invalid memory" };
+      const memoryId = textArg(args, "memoryId", 128);
+      if (!memoryId) {
+        const existing = await db.select({ id: assistantTeamMemoriesTable.id })
+          .from(assistantTeamMemoriesTable)
+          .where(eq(assistantTeamMemoriesTable.teamId, context.teamId))
+          .limit(TEAM_ASSISTANT_MEMORY_MAX_ENTRIES);
+        if (existing.length >= TEAM_ASSISTANT_MEMORY_MAX_ENTRIES) {
+          return { content: `This team already has ${TEAM_ASSISTANT_MEMORY_MAX_ENTRIES} memories. Edit or forget one before adding another.`, detail: "memory limit reached" };
+        }
+      }
+      const actorName = account.displayName.slice(0, 80);
+      const actorId = account.id;
+      const row = await db.transaction(async (tx) => {
+        let saved: typeof assistantTeamMemoriesTable.$inferSelect | undefined;
+        if (memoryId) {
+          [saved] = await tx.update(assistantTeamMemoriesTable).set({
+            title: validated.value.title,
+            content: validated.value.content,
+            updatedBy: actorId,
+            updatedAt: new Date(),
+          }).where(and(
+            eq(assistantTeamMemoriesTable.id, memoryId),
+            eq(assistantTeamMemoriesTable.teamId, context.teamId),
+          )).returning();
+          if (!saved) return undefined;
+        } else {
+          [saved] = await tx.insert(assistantTeamMemoriesTable).values({
+            id: randomUUID(),
+            teamId: context.teamId,
+            title: validated.value.title,
+            content: validated.value.content,
+            createdBy: actorId,
+            updatedBy: actorId,
+          }).returning();
+        }
+        await tx.insert(assistantTeamMemoryAuditTable).values({
+          id: randomUUID(),
+          teamId: context.teamId,
+          memoryId: saved.id,
+          action: memoryId ? "updated" : "created",
+          actorId,
+          actorName,
+        });
+        return saved;
+      });
+      if (!row) return { content: "No team memory was found with that id. No changes were made.", detail: "memory not found" };
+      return {
+        content: JSON.stringify({ id: row.id, title: row.title, content: row.content, updatedAt: row.updatedAt }),
+        detail: `${memoryId ? "updated" : "remembered"} team memory ${row.id}`,
+      };
+    }
+    if (name === "forget_team_memory") {
+      if (!hasExplicitTeamMemoryIntent(context.confirmationText ?? "", "forget")) {
+        return { content: "No memory was removed. Wait until the coordinator explicitly asks to forget or remove a team fact.", detail: "explicit request required" };
+      }
+      const memoryId = textArg(args, "memoryId", 128);
+      if (!memoryId) return { content: "Provide a memory id from list_team_memory.", detail: "invalid memory id" };
+      const actorName = account.displayName.slice(0, 80);
+      const actorId = account.id;
+      const deleted = await db.transaction(async (tx) => {
+        const [row] = await tx.delete(assistantTeamMemoriesTable).where(and(
+          eq(assistantTeamMemoriesTable.id, memoryId),
+          eq(assistantTeamMemoriesTable.teamId, context.teamId),
+        )).returning({ id: assistantTeamMemoriesTable.id });
+        if (!row) return false;
+        await tx.insert(assistantTeamMemoryAuditTable).values({
+          id: randomUUID(),
+          teamId: context.teamId,
+          memoryId: row.id,
+          action: "deleted",
+          actorId,
+          actorName,
+        });
+        return true;
+      });
+      if (!deleted) return { content: "No team memory was found with that id. No changes were made.", detail: "memory not found" };
+      return { content: JSON.stringify({ deleted: true, memoryId }), detail: `forgot team memory ${memoryId}` };
+    }
+  }
+
   const workspace: WorkspaceKey =
     name === "list_team_chat_messages" || name === "list_team_chat_channels" || name === "send_team_chat_message" ||
     name === "read_team_chat_channel_history" || name === "create_team_chat_channel" ||

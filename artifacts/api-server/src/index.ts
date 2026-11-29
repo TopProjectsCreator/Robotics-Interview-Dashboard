@@ -244,6 +244,8 @@ async function ensureSchema(): Promise<{ primaryReady: boolean; secondaryReady: 
     "assistant_builder_runs",
     "assistant_builder_subagents",
     "assistant_skills",
+    "assistant_team_memories",
+    "assistant_team_memory_audit",
     "assistant_model_policies",
     "assistant_model_policy_history",
     "team_assistant_providers",
@@ -1277,6 +1279,51 @@ async function ensureSchema(): Promise<{ primaryReady: boolean; secondaryReady: 
     `alter table "assistant_skills" add column if not exists "github_repository_url" text`,
     `create unique index if not exists "assistant_skills_team_name_unique" on "assistant_skills" ("team_id", lower("name"))`,
     `create index if not exists "assistant_skills_team_enabled_idx" on "assistant_skills" ("team_id", "enabled")`,
+    `create table if not exists "assistant_team_memories" (
+       "id" text primary key,
+       "team_id" text not null,
+       "title" text not null check (length("title") between 1 and 80),
+       "content" text not null check (length("content") between 1 and 1200),
+       "created_by" text not null,
+       "updated_by" text not null,
+       "created_at" timestamptz not null default now(),
+       "updated_at" timestamptz not null default now()
+     )`,
+    `create index if not exists "assistant_team_memories_team_updated_idx"
+       on "assistant_team_memories" ("team_id", "updated_at" desc)`,
+    `create table if not exists "assistant_team_memory_audit" (
+       "id" text primary key,
+       "team_id" text not null,
+       "memory_id" text not null,
+       "action" text not null check ("action" in ('created', 'updated', 'deleted')),
+       "actor_id" text not null,
+       "actor_name" text not null,
+       "created_at" timestamptz not null default now()
+     )`,
+    `create index if not exists "assistant_team_memory_audit_team_created_idx"
+       on "assistant_team_memory_audit" ("team_id", "created_at" desc)`,
+    `create index if not exists "assistant_team_memory_audit_memory_idx"
+       on "assistant_team_memory_audit" ("team_id", "memory_id", "created_at" desc)`,
+    `create or replace function "assistant_team_memory_audit_immutable"()
+       returns trigger language plpgsql as $audit$
+       begin
+         raise exception 'assistant team memory audit is append-only';
+       end;
+       $audit$`,
+    `do $audit_trigger$
+       begin
+         if not exists (
+           select 1 from pg_trigger
+            where tgname = 'assistant_team_memory_audit_no_mutation'
+              and tgrelid = '"assistant_team_memory_audit"'::regclass
+              and not tgisinternal
+         ) then
+           execute 'create trigger assistant_team_memory_audit_no_mutation
+                    before update or delete on assistant_team_memory_audit
+                    for each row execute function assistant_team_memory_audit_immutable()';
+         end if;
+       end;
+     $audit_trigger$`,
     `create table if not exists "onshape_mcp_connections" ("account_id" text primary key references "interviewer_accounts"("id") on delete cascade, "team_id" text not null, "client_id" text not null, "access_token" jsonb not null, "refresh_token" jsonb, "expires_at" timestamptz not null, "scopes" text not null default '', "updated_at" timestamptz not null default now())`,
     `create table if not exists "onshape_mcp_oauth_states" ("id" text primary key, "state_hash" text not null unique, "account_id" text not null references "interviewer_accounts"("id") on delete cascade, "team_id" text not null, "client_id" text not null, "redirect_uri" text not null, "code_verifier" jsonb not null, "return_origin" text not null, "created_at" timestamptz not null default now())`,
     `create index if not exists "onshape_mcp_oauth_states_created_idx" on "onshape_mcp_oauth_states" ("created_at")`,

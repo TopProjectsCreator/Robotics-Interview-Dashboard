@@ -155,6 +155,16 @@ export const ASSISTANT_TOOL_GROUPS: AssistantToolGroup[] = [
       { name: "request_custom_mcp_connection", label: "Request MCP connection", hint: "Ask before connecting", write: true },
     ],
   },
+  {
+    id: "team-memory",
+    label: "Team memory",
+    description: "Shared facts the assistant only saves or removes when asked.",
+    tools: [
+      { name: "list_team_memory", label: "Read team memory", hint: "Active team only", write: false },
+      { name: "remember_team_memory", label: "Remember team fact", hint: "Only when asked", write: true },
+      { name: "forget_team_memory", label: "Forget team memory", hint: "Only when asked", write: true },
+    ],
+  },
   ...ASSISTANT_GENERATED_TOOL_GROUPS,
 ];
 

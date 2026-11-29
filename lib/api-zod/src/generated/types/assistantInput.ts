@@ -8,16 +8,16 @@
 import type { AssistantInputAttachmentsItem } from './assistantInputAttachmentsItem';
 import type { AssistantInputChatContextItem } from './assistantInputChatContextItem';
 import type { AssistantInputMcpContinuation } from './assistantInputMcpContinuation';
+import type { AssistantInputScope } from './assistantInputScope';
+import type { AssistantInputSettingsLocal } from './assistantInputSettingsLocal';
 import type { AssistantInputThinkingLevel } from './assistantInputThinkingLevel';
 
 export interface AssistantInput {
   question: string;
   /** Settings scope runs the same agent engine with a server-enforced settings-only tool allowlist. */
-  scope?: 'general' | 'settings';
+  scope?: AssistantInputScope;
   /** Snapshot of the current browser's local settings, required for settings scope. */
-  settingsLocal?: {
-    [key: string]: unknown;
-  };
+  settingsLocal?: AssistantInputSettingsLocal;
   /**
      * Signed approval token for a pending settings change. Send the question 'confirm' with it.
      * @maxLength 16384

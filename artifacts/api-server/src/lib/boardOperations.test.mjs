@@ -8,7 +8,11 @@ import { UpdateBoardResponse } from "../../../../lib/api-zod/src/generated/api.t
 import { interviewerAccountsTable } from "../../../../lib/db/src/schema/interviewerAccounts.ts";
 import { revokedSessionsTable } from "../../../../lib/db/src/schema/sessions.ts";
 import { interviewWhiteboardsTable } from "../../../../lib/db/src/schema/whiteboards.ts";
-import { assistantSkillsTable } from "../../../../lib/db/src/schema/assistant.ts";
+import {
+  assistantSkillsTable,
+  assistantTeamMemoriesTable,
+  assistantTeamMemoryAuditTable,
+} from "../../../../lib/db/src/schema/assistant.ts";
 import { chatChannelsTable, chatChannelMembersTable } from "../../../../lib/db/src/schema/interview.ts";
 import { teamsTable, DEFAULT_TEAM_ID, normalizeTeamName } from "../../../../lib/db/src/schema/teams.ts";
 import { applyBoardOperation, initialBoardData, parseBoardData } from "./boardOperations.ts";
@@ -44,6 +48,8 @@ const databaseTableNames = [
   "assistantScheduledTaskRunsTable",
   "assistantScheduledTasksTable",
   "assistantSkillsTable",
+  "assistantTeamMemoriesTable",
+  "assistantTeamMemoryAuditTable",
   "assistantToolPoliciesTable",
   "assistantUsagePromptsTable",
   "assistantUsageRequestsTable",
@@ -447,6 +453,8 @@ test("coordinator board and assistant skill operations remain persisted and team
       updatedAt: new Date("2026-01-01T00:00:00.000Z"),
     },
   ];
+  const memoryRows = [];
+  const memoryAuditRows = [];
   const storedBoardAssets = new Map();
   const deletedBoardAssetPaths = [];
   class MockObjectStorageService {
@@ -499,6 +507,15 @@ test("coordinator board and assistant skill operations remain persisted and team
     if (table === assistantSkillsTable) {
       return skillRows.filter((skill) => params.includes(skill.teamId));
     }
+    if (table === assistantTeamMemoriesTable) {
+      return memoryRows.filter((memory) =>
+        params.includes(memory.teamId) && (params.length === 1 || params.includes(memory.id)),
+      ).sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+    if (table === assistantTeamMemoryAuditTable) {
+      return memoryAuditRows.filter((event) => params.includes(event.teamId))
+        .sort((a, b) => b.createdAt - a.createdAt);
+    }
     return [];
   };
   const db = {
@@ -506,6 +523,7 @@ test("coordinator board and assistant skill operations remain persisted and team
       const query = {
         table: undefined,
         clause: undefined,
+        limitValue: undefined,
         from(table) {
           this.table = table;
           return this;
@@ -517,14 +535,16 @@ test("coordinator board and assistant skill operations remain persisted and team
         orderBy() {
           return this;
         },
-        limit() {
+        limit(value) {
+          this.limitValue = value;
           return this;
         },
         for() {
           return this;
         },
         then(resolve, reject) {
-          return Promise.resolve(rowsFor(this.table, this.clause)).then(resolve, reject);
+          const rows = rowsFor(this.table, this.clause);
+          return Promise.resolve(this.limitValue === undefined ? rows : rows.slice(0, this.limitValue)).then(resolve, reject);
         },
       };
       return query;
@@ -549,6 +569,13 @@ test("coordinator board and assistant skill operations remain persisted and team
             Object.assign(skill, values);
             return Promise.resolve([skill]);
           }
+          if (table === assistantTeamMemoriesTable) {
+            const params = paramValues(clause);
+            const memory = memoryRows.find((row) => params.includes(row.id) && params.includes(row.teamId));
+            if (!memory) return Promise.resolve([]);
+            Object.assign(memory, values);
+            return Promise.resolve([memory]);
+          }
           assert.equal(table, interviewWhiteboardsTable);
           assert.ok(paramValues(clause).includes(board.id));
           Object.assign(board, values);
@@ -568,9 +595,17 @@ test("coordinator board and assistant skill operations remain persisted and team
       return {
         values(nextValues) {
           values = nextValues;
+          if (table === assistantTeamMemoryAuditTable) {
+            memoryAuditRows.unshift({ createdAt: new Date(), ...values });
+          }
           return this;
         },
         returning() {
+          if (table === assistantTeamMemoriesTable) {
+            const created = { createdAt: new Date(), updatedAt: new Date(), ...values };
+            memoryRows.push(created);
+            return Promise.resolve([created]);
+          }
           assert.equal(table, assistantSkillsTable);
           const duplicate = skillRows.some((row) =>
             row.teamId === values.teamId && row.name.toLowerCase() === values.name.toLowerCase());
@@ -590,6 +625,13 @@ test("coordinator board and assistant skill operations remain persisted and team
           return this;
         },
         returning() {
+          if (table === assistantTeamMemoriesTable) {
+            const params = paramValues(clause);
+            const index = memoryRows.findIndex((row) => params.includes(row.id) && params.includes(row.teamId));
+            if (index < 0) return Promise.resolve([]);
+            const [removed] = memoryRows.splice(index, 1);
+            return Promise.resolve([{ id: removed.id }]);
+          }
           assert.equal(table, assistantSkillsTable);
           const params = paramValues(clause);
           const index = skillRows.findIndex((row) => params.includes(row.id) && params.includes(row.teamId));
@@ -619,6 +661,8 @@ test("coordinator board and assistant skill operations remain persisted and team
       chatChannelsTable,
       chatChannelMembersTable,
       assistantSkillsTable,
+      assistantTeamMemoriesTable,
+      assistantTeamMemoryAuditTable,
       teamsTable,
       DEFAULT_TEAM_ID,
       normalizeTeamName,
@@ -640,6 +684,7 @@ test("coordinator board and assistant skill operations remain persisted and team
     import("../routes/robotics.ts"),
     import("../middlewares/adminAuth.ts"),
   ]);
+  const { runAssistantWorkspaceTool } = await import("../lib/assistantWorkspaceTools.ts");
   const app = express();
   app.use(express.json());
   app.use("/api", roboticsRouter);
@@ -854,6 +899,121 @@ test("coordinator board and assistant skill operations remain persisted and team
     assert.equal((await clearedRepository.json()).githubRepositoryUrl, null);
     const deleted = await request(coordinatorSession, "DELETE", `/assistant/skills/${createdSkill.id}`);
     assert.equal(deleted.status, 204);
+
+    assert.equal((await request(undefined, "GET", "/assistant/memory")).status, 401);
+    assert.equal((await request(interviewerSession, "GET", "/assistant/memory")).status, 403);
+    const rejectedPrivateMemory = await request(coordinatorSession, "POST", "/assistant/memory", {
+      title: "Applicant contact",
+      content: "Applicant email: person@example.org",
+    });
+    assert.equal(rejectedPrivateMemory.status, 400);
+    assert.equal(memoryRows.length, 0, "private applicant fields must not be stored");
+
+    const memoryCreated = await request(coordinatorSession, "POST", "/assistant/memory", {
+      title: "Build night",
+      content: "The team meets Tuesdays at 6 pm.",
+    });
+    assert.equal(memoryCreated.status, 201);
+    const savedMemory = await memoryCreated.json();
+    assert.equal(savedMemory.title, "Build night");
+    assert.equal(memoryRows.length, 1);
+    assert.equal(memoryAuditRows.length, 1);
+    assert.equal(memoryAuditRows[0].action, "created");
+    assert.equal(memoryAuditRows[0].actorId, account.id);
+    assert.equal(Object.hasOwn(memoryAuditRows[0], "content"), false, "audit metadata must not duplicate memory content");
+
+    const teamAMemories = await (await request(coordinatorSession, "GET", "/assistant/memory")).json();
+    assert.deepEqual(teamAMemories.items.map((item) => item.id), [savedMemory.id]);
+    assert.equal(teamAMemories.audit[0].actorName, account.displayName);
+    const teamBMemories = await (await request(otherCoordinatorSession, "GET", "/assistant/memory")).json();
+    assert.deepEqual(teamBMemories.items, [], "memory entries are scoped to the active team");
+    assert.deepEqual(teamBMemories.audit, [], "audit metadata is scoped to the active team");
+
+    assert.equal((await request(coordinatorSession, "PATCH", `/assistant/memory/${savedMemory.id}`, {
+      title: "Updated build night",
+      content: "The team meets Wednesdays at 6 pm.",
+    })).status, 200);
+    assert.equal(memoryAuditRows[0].action, "updated");
+    assert.equal((await request(otherCoordinatorSession, "PATCH", `/assistant/memory/${savedMemory.id}`, {
+      title: "Cross-team edit",
+      content: "Should not be visible.",
+    })).status, 404);
+    assert.equal((await request(otherCoordinatorSession, "DELETE", `/assistant/memory/${savedMemory.id}`)).status, 404);
+    assert.equal(memoryRows[0].title, "Updated build night", "cross-team requests must not change the entry");
+
+    assert.equal((await request(coordinatorSession, "DELETE", `/assistant/memory/${savedMemory.id}`)).status, 204);
+    assert.equal(memoryRows.length, 0);
+    assert.deepEqual(memoryAuditRows.map((event) => event.action), ["deleted", "updated", "created"]);
+
+    const memoryToolContext = {
+      accountId: account.id,
+      teamId: account.teamId,
+      authorName: account.displayName,
+      role: account.role,
+      confirmationText: "The team usually meets on Tuesdays.",
+    };
+    const implicitMemory = await runAssistantWorkspaceTool("remember_team_memory", {
+      title: "Build night",
+      content: "The team meets Tuesdays.",
+    }, memoryToolContext);
+    assert.match(implicitMemory.content, /explicitly asks/i);
+    assert.equal(memoryRows.length, 0, "a fact in conversation is not automatically saved");
+    const interviewerMemory = await runAssistantWorkspaceTool("remember_team_memory", {
+      title: "Build night",
+      content: "The team meets Tuesdays.",
+    }, {
+      accountId: interviewer.id,
+      teamId: interviewer.teamId,
+      authorName: interviewer.displayName,
+      role: interviewer.role,
+      confirmationText: "Please remember this team fact.",
+    });
+    assert.match(interviewerMemory.content, /Only a coordinator/i);
+    const disabledMemory = await runAssistantWorkspaceTool("remember_team_memory", {
+      title: "Build night",
+      content: "The team meets Tuesdays.",
+    }, {
+      ...memoryToolContext,
+      allowedToolNames: [],
+      confirmationText: "Please remember this team fact.",
+    });
+    assert.match(disabledMemory.content, /not enabled/i);
+    assert.equal(memoryRows.length, 0, "role and tool policy checks happen before writes");
+
+    const explicitMemory = await runAssistantWorkspaceTool("remember_team_memory", {
+      title: "Build night",
+      content: "The team meets Tuesdays.",
+    }, {
+      ...memoryToolContext,
+      confirmationText: "Please remember this team fact: build night is Tuesday.",
+    });
+    const toolMemoryId = JSON.parse(explicitMemory.content).id;
+    assert.equal(memoryRows.length, 1);
+    assert.equal(memoryAuditRows[0].action, "created");
+
+    const otherTeamMemory = await runAssistantWorkspaceTool("list_team_memory", {}, {
+      accountId: otherCoordinator.id,
+      teamId: otherCoordinator.teamId,
+      role: otherCoordinator.role,
+      authorName: otherCoordinator.displayName,
+    });
+    assert.deepEqual(JSON.parse(otherTeamMemory.content).items, []);
+    const crossTeamForget = await runAssistantWorkspaceTool("forget_team_memory", { memoryId: toolMemoryId }, {
+      accountId: otherCoordinator.id,
+      teamId: otherCoordinator.teamId,
+      role: otherCoordinator.role,
+      authorName: otherCoordinator.displayName,
+      confirmationText: "Please forget this saved memory entry.",
+    });
+    assert.match(crossTeamForget.content, /was found with that id/i);
+    assert.equal(memoryRows.length, 1);
+
+    const explicitForget = await runAssistantWorkspaceTool("forget_team_memory", { memoryId: toolMemoryId }, {
+      ...memoryToolContext,
+      confirmationText: "Please forget this saved memory entry.",
+    });
+    assert.equal(JSON.parse(explicitForget.content).deleted, true);
+    assert.deepEqual(memoryAuditRows.slice(0, 2).map((event) => event.action), ["deleted", "created"]);
   } finally {
     if (server.listening) await new Promise((resolve) => server.close(resolve));
   }

@@ -3724,6 +3724,138 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /assistant/memory:
+    get:
+      operationId: listAssistantTeamMemory
+      tags: [assistant]
+      summary: List remembered facts and recent memory audit events for the current team
+      responses:
+        "200":
+          description: Team-scoped assistant memories and audit metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantTeamMemoryList"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Coordinators only
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: createAssistantTeamMemory
+      tags: [assistant]
+      summary: Remember an explicitly provided team fact
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssistantTeamMemoryInput"
+      responses:
+        "201":
+          description: Team memory created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantTeamMemory"
+        "400":
+          description: Invalid or private memory content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Coordinators only
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /assistant/memory/{memoryId}:
+    parameters:
+      - name: memoryId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      operationId: updateAssistantTeamMemory
+      tags: [assistant]
+      summary: Update a remembered fact in the current team
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssistantTeamMemoryInput"
+      responses:
+        "200":
+          description: Updated team memory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantTeamMemory"
+        "400":
+          description: Invalid or private memory content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Memory not found in this team
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Coordinators only
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      operationId: deleteAssistantTeamMemory
+      tags: [assistant]
+      summary: Forget a remembered fact from the current team
+      responses:
+        "204":
+          description: Team memory deleted
+        "404":
+          description: Memory not found in this team
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Coordinators only
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /assistant/custom-mcp/connection:
     get:
       operationId: getCustomMcpConnection
@@ -11718,6 +11850,68 @@ components:
         action:
           type: string
           enum: [pause, stop]
+    AssistantTeamMemory:
+      type: object
+      required: [id, title, content, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+          minLength: 1
+          maxLength: 80
+        content:
+          type: string
+          minLength: 1
+          maxLength: 1200
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AssistantTeamMemoryAudit:
+      type: object
+      required: [id, memoryId, action, actorId, actorName, createdAt]
+      properties:
+        id:
+          type: string
+        memoryId:
+          type: string
+        action:
+          type: string
+          enum: [created, updated, deleted]
+        actorId:
+          type: string
+        actorName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    AssistantTeamMemoryList:
+      type: object
+      required: [items, audit]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssistantTeamMemory"
+        audit:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssistantTeamMemoryAudit"
+    AssistantTeamMemoryInput:
+      type: object
+      required: [title, content]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 80
+        content:
+          type: string
+          minLength: 1
+          maxLength: 1200
     AssistantSkill:
       type: object
       required: [id, name, description, instructions, actions, enabled, githubRepositoryUrl, createdAt, updatedAt]

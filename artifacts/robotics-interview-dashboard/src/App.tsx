@@ -10031,6 +10031,9 @@ function activityMeta(tool: string): { label: string; Icon: LucideIcon } {
   if (tool === "pause_scheduled_assistant_task") return { label: "Paused recurring task", Icon: Clock };
   if (tool === "resume_scheduled_assistant_task") return { label: "Resumed recurring task", Icon: Clock };
   if (tool === "cancel_scheduled_assistant_task") return { label: "Cancelled recurring task", Icon: Trash2 };
+  if (tool === "list_team_memory") return { label: "Read team memory", Icon: Search };
+  if (tool === "remember_team_memory") return { label: "Remembered team fact", Icon: Pencil };
+  if (tool === "forget_team_memory") return { label: "Removed team memory", Icon: Trash2 };
   if (tool === "read_team_chat_channel_history") return { label: "Read channel history", Icon: MessageSquare };
   if (tool === "create_team_chat_channel") return { label: "Created team channel", Icon: MessageSquare };
   if (tool === "set_assistant_model") return { label: "Changed assistant model", Icon: Sparkles };
@@ -11478,6 +11481,7 @@ function ConversationAssistant({ partsMode = false }: { partsMode?: boolean }) {
           <AssistantModelPicker
             model={availableModel}
             models={modelOptions}
+            teamId={assistantSession.data?.teamId}
             loading={assistantModels.isLoading}
             error={assistantModels.isError}
             onChange={rememberModel}

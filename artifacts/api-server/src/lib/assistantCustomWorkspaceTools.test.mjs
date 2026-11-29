@@ -81,7 +81,13 @@ const pool = {
   },
 };
 
-mock.module("@workspace/db", { namedExports: { DEFAULT_TEAM_ID: "default", pool } });
+mock.module("@workspace/db", { namedExports: {
+  DEFAULT_TEAM_ID: "default",
+  assistantTeamMemoriesTable: {},
+  assistantTeamMemoryAuditTable: {},
+  db: {},
+  pool,
+} });
 mock.module("./interviewerAccounts", { namedExports: { accountById: async (id) => accounts.get(id) } });
 mock.module("./teams", { namedExports: { teamSqlCondition } });
 

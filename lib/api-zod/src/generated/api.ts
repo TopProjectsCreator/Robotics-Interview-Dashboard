@@ -5259,16 +5259,16 @@ export const AssignSeatResponse = zod.object({
 /**
  * @summary Ask the AI assistant about the current applicants
  */
+export const askAssistantBodyConfirmationTokenMax = 16384;
+
 export const askAssistantBodyModelMax = 200;
 
 
 
-export const askAssistantBodyConfirmationTokenMax = 16384;
-
 export const AskAssistantBody = zod.object({
   "question": zod.string(),
   "scope": zod.enum(['general', 'settings']).optional().describe('Settings scope runs the same agent engine with a server-enforced settings-only tool allowlist.'),
-  "settingsLocal": zod.record(zod.unknown()).optional().describe('Snapshot of the current browser\'s local settings, required for settings scope.'),
+  "settingsLocal": zod.record(zod.string(), zod.unknown()).optional().describe('Snapshot of the current browser\'s local settings, required for settings scope.'),
   "confirmationToken": zod.string().max(askAssistantBodyConfirmationTokenMax).optional().describe('Signed approval token for a pending settings change. Send the question \'confirm\' with it.'),
   "model": zod.string().max(askAssistantBodyModelMax).optional().describe('Optional model id selected from the configured provider\'s live model list.'),
   "thinkingLevel": zod.enum(['low', 'medium', 'high']).optional().describe('Optional model-supported reasoning effort. Omit for automatic\/default reasoning.'),
@@ -5722,6 +5722,106 @@ export const DeleteAssistantSkillParams = zod.object({
 })
 
 export const DeleteAssistantSkillResponse = zod.void()
+
+
+/**
+ * @summary List remembered facts and recent memory audit events for the current team
+ */
+export const listAssistantTeamMemoryResponseItemsItemTitleMax = 80;
+
+export const listAssistantTeamMemoryResponseItemsItemContentMax = 1200;
+
+
+
+export const ListAssistantTeamMemoryResponse = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.string(),
+  "title": zod.string().min(1).max(listAssistantTeamMemoryResponseItemsItemTitleMax),
+  "content": zod.string().min(1).max(listAssistantTeamMemoryResponseItemsItemContentMax),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})),
+  "audit": zod.array(zod.object({
+  "id": zod.string(),
+  "memoryId": zod.string(),
+  "action": zod.enum(['created', 'updated', 'deleted']),
+  "actorId": zod.string(),
+  "actorName": zod.string(),
+  "createdAt": zod.coerce.date()
+}))
+})
+
+
+/**
+ * @summary Remember an explicitly provided team fact
+ */
+export const createAssistantTeamMemoryBodyTitleMax = 80;
+
+export const createAssistantTeamMemoryBodyContentMax = 1200;
+
+
+
+export const CreateAssistantTeamMemoryBody = zod.object({
+  "title": zod.string().min(1).max(createAssistantTeamMemoryBodyTitleMax),
+  "content": zod.string().min(1).max(createAssistantTeamMemoryBodyContentMax)
+})
+
+export const createAssistantTeamMemoryResponseTitleMax = 80;
+
+export const createAssistantTeamMemoryResponseContentMax = 1200;
+
+
+
+export const CreateAssistantTeamMemoryResponse = zod.object({
+  "id": zod.string(),
+  "title": zod.string().min(1).max(createAssistantTeamMemoryResponseTitleMax),
+  "content": zod.string().min(1).max(createAssistantTeamMemoryResponseContentMax),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Update a remembered fact in the current team
+ */
+export const UpdateAssistantTeamMemoryParams = zod.object({
+  "memoryId": zod.coerce.string()
+})
+
+export const updateAssistantTeamMemoryBodyTitleMax = 80;
+
+export const updateAssistantTeamMemoryBodyContentMax = 1200;
+
+
+
+export const UpdateAssistantTeamMemoryBody = zod.object({
+  "title": zod.string().min(1).max(updateAssistantTeamMemoryBodyTitleMax),
+  "content": zod.string().min(1).max(updateAssistantTeamMemoryBodyContentMax)
+})
+
+export const updateAssistantTeamMemoryResponseTitleMax = 80;
+
+export const updateAssistantTeamMemoryResponseContentMax = 1200;
+
+
+
+export const UpdateAssistantTeamMemoryResponse = zod.object({
+  "id": zod.string(),
+  "title": zod.string().min(1).max(updateAssistantTeamMemoryResponseTitleMax),
+  "content": zod.string().min(1).max(updateAssistantTeamMemoryResponseContentMax),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Forget a remembered fact from the current team
+ */
+export const DeleteAssistantTeamMemoryParams = zod.object({
+  "memoryId": zod.coerce.string()
+})
+
+export const DeleteAssistantTeamMemoryResponse = zod.void()
 
 
 /**
@@ -6636,12 +6736,17 @@ export const QueueAssistantPromptParams = zod.object({
   "conversationId": zod.coerce.string()
 })
 
+export const queueAssistantPromptBodyOneConfirmationTokenMax = 16384;
+
 export const queueAssistantPromptBodyOneModelMax = 200;
 
 
 
 export const QueueAssistantPromptBody = zod.object({
   "question": zod.string(),
+  "scope": zod.enum(['general', 'settings']).optional().describe('Settings scope runs the same agent engine with a server-enforced settings-only tool allowlist.'),
+  "settingsLocal": zod.record(zod.string(), zod.unknown()).optional().describe('Snapshot of the current browser\'s local settings, required for settings scope.'),
+  "confirmationToken": zod.string().max(queueAssistantPromptBodyOneConfirmationTokenMax).optional().describe('Signed approval token for a pending settings change. Send the question \'confirm\' with it.'),
   "model": zod.string().max(queueAssistantPromptBodyOneModelMax).optional().describe('Optional model id selected from the configured provider\'s live model list.'),
   "thinkingLevel": zod.enum(['low', 'medium', 'high']).optional().describe('Optional model-supported reasoning effort. Omit for automatic\/default reasoning.'),
   "conversationId": zod.string().optional(),

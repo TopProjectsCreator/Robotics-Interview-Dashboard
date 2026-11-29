@@ -23,6 +23,8 @@ registerHooks({
 mock.module("@workspace/db", {
   namedExports: {
     DEFAULT_TEAM_ID: "default",
+    assistantTeamMemoriesTable: {},
+    assistantTeamMemoryAuditTable: {},
     db: {},
     codeFilesTable: { id: "id" },
     currentInstance: () => "primary",
