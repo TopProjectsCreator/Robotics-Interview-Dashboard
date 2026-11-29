@@ -508,6 +508,8 @@ export function SettingsAssistantChat({
     busyRef.current = false;
     queueRef.current = [];
     setQueuedPrompts([]);
+    streamRef.current = "";
+    setStreamText("");
     setBusy(false);
     setNotice("Stopped.");
     const id = activeIdRef.current;

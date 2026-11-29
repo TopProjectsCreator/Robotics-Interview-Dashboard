@@ -11142,7 +11142,9 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
       streamCalls = followup.calls;
       streamRound += 1;
     }
-    {
+    // Settings scope never executes pseudo tool calls embedded in text: they
+    // would bypass the read-first rule and the signed confirmation gate.
+    if (!settingsScope) {
       // Same second-chance pass as the classic route: a followup that came
       // back as another pseudo call still gets executed.
       const pseudoCalls = parsePseudoToolCalls(answer);
@@ -11232,7 +11234,9 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
         const recap = activities.map((a) => `${a.tool}: ${a.detail}`).join("\n");
         const summary = await streamPass([
           ...baseMessages,
-          { role: "user" as const, content: `All tool calls are done. Tool activity:\n${recap}\n\nNow answer the admin's original question directly: report ONLY what the tool results confirm as a per-person table. Do not call more tools.` },
+          { role: "user" as const, content: settingsScope
+            ? `All settings tool calls are done. Tool activity:\n${recap}\n\nNow answer the admin's original settings question directly, reporting only what the tool results confirm. Do not call more tools.`
+            : `All tool calls are done. Tool activity:\n${recap}\n\nNow answer the admin's original question directly: report ONLY what the tool results confirm as a per-person table. Do not call more tools.` },
         ], false);
         answer = stripPseudoToolCalls(summary.text);
       } catch (summaryError) {
