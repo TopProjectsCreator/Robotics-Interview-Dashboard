@@ -216,6 +216,7 @@ async function startAuthorization(accountId, teamId, tokenPrefix) {
   const authorization = new URL(authorizationUrl);
   const tokenState = authorization.searchParams.get("state");
   assert.ok(tokenState);
+  assert.equal(authorization.searchParams.get("resource"), "https://fs-mcp.labs.onshape.app/mcp");
   return { tokenState, authorization };
 }
 
@@ -246,6 +247,7 @@ test("OAuth callback state is hashed, encrypted, one-time, and expires after 15 
   assert.equal(JSON.stringify(inserted.refresh_token).includes("alpha-refresh"), false);
   const tokenRequest = state.requests.find((request) => request.tokenRequest)?.tokenRequest;
   assert.equal(tokenRequest.code_verifier?.length > 20, true);
+  assert.equal(tokenRequest.resource, "https://fs-mcp.labs.onshape.app/mcp");
   assert.equal(
     createHash("sha256").update(tokenRequest.code_verifier).digest("base64url"),
     authorization.searchParams.get("code_challenge"),
@@ -359,6 +361,7 @@ test("refresh is team-scoped, replaces encrypted tokens, and drops a connection 
   const refreshHttp = state.requests.find((request) => request.url === "https://onshape.test/token" &&
     new URLSearchParams(request.init.body).get("grant_type") === "refresh_token");
   assert.equal(new URLSearchParams(refreshHttp.init.body).get("refresh_token"), "alpha-refresh");
+  assert.equal(new URLSearchParams(refreshHttp.init.body).get("resource"), "https://fs-mcp.labs.onshape.app/mcp");
   assert.match(refreshWrite.statement, /where account_id = \$1 and team_id = \$5/);
   assert.deepEqual(refreshWrite.values.slice(0, 1), ["interviewer-a"]);
   assert.equal(refreshWrite.values[4], "team-a");

@@ -8,6 +8,8 @@ import {
 import { pool } from "@workspace/db";
 import { getAssistantIntegrationPolicy, isMcpServerBlocked, ON_SHAPE_MCP_SERVER_ID } from "./assistantIntegrationPolicy";
 
+// OAuth resource identifiers must match Onshape's protected-resource metadata,
+// which advertises the full MCP endpoint URL (including /mcp).
 const MCP_URL = "https://fs-mcp.labs.onshape.app/mcp";
 const AUTH_URL = "https://mcp-auth.labs.onshape.app";
 const OAUTH_METADATA_URL = `${AUTH_URL}/.well-known/oauth-authorization-server`;
@@ -175,7 +177,7 @@ export async function beginOnshapeAuthorization(input: {
   authorization.searchParams.set("code_challenge_method", "S256");
   authorization.searchParams.set("state", state);
   authorization.searchParams.set("scope", REQUESTED_SCOPES.join(" "));
-  authorization.searchParams.set("resource", "https://fs-mcp.labs.onshape.app");
+  authorization.searchParams.set("resource", MCP_URL);
   return { authorizationUrl: authorization.toString() };
 }
 
@@ -214,7 +216,7 @@ export async function finishOnshapeAuthorization(input: {
       client_id: row.client_id,
       redirect_uri: row.redirect_uri,
       code_verifier: verifier,
-      resource: "https://fs-mcp.labs.onshape.app",
+      resource: MCP_URL,
     }),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
@@ -286,7 +288,7 @@ async function getAccessToken(accountId: string, teamId: string): Promise<string
       grant_type: "refresh_token",
       client_id: connection.client_id,
       refresh_token: decrypt(connection.refresh_token),
-      resource: "https://fs-mcp.labs.onshape.app",
+      resource: MCP_URL,
     }),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
