@@ -136,3 +136,7 @@
 - [Settings assistant agentic lane](settings-assistant-agentic-lane.md) — reuse the /assistant engine with a server-enforced settings tool allowlist and signed approvals.
 - [Never strip tools in a provider fallback](no-tool-stripping-fallback.md) — tool-less fallbacks silently disable every agent tool and look like dumb answers.
 - [Rebuild composite lib declarations](composite-lib-declarations-stale.md) — consumer typecheck sees stale dist/*.d.ts after generated-client edits; run `pnpm typecheck:libs` first.
+- [Railway bucket is S3 storage](railway-bucket-s3-storage.md) — paid app-uploads bucket replaces quota-blocked Supabase Storage via aws4fetch and STORAGE_S3_* vars.
+- [S3 client as Supabase Storage shim](s3-storage-client-shim.md) — mirror the SDK result shapes so storage routes, path pinning and presigned flows stay unchanged.
+- [Railway bucket CORS](railway-bucket-cors.md) — direct browser PUTs need bucket CORS; preflight 200 without ACAO means CORS is missing.
+- [Railway secrets without deploying](railway-variable-set-without-deploy.md) — pipe credentials into `variable set KEY --stdin --skip-deploys`; never echo values.

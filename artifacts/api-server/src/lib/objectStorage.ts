@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { currentInstance, type DbInstance } from '@workspace/db';
 import { open } from 'node:fs/promises';
+import { createS3StorageClient, isS3StorageConfigured, type S3StorageLike } from './s3StorageClient';
 
 export class ObjectNotFoundError extends Error {
   constructor() {
@@ -171,40 +172,58 @@ function otherInstance(): StorageInstance | null {
   return currentInstance() === 'secondary' ? 'primary' : 'secondary';
 }
 
-/** Read order: current instance first, unless it is known-restricted. */
-function readOrder(): StorageInstance[] {
+/**
+ * Read/write order. With a single S3 bucket there is nothing to fall over to —
+ * both instance labels point at the same bytes — so avoid duplicate attempts.
+ */
+function storageOrder(): StorageInstance[] {
   const current = currentInstance();
+  if (isS3StorageConfigured()) return [current];
   const other = otherInstance();
   if (!other) return [current];
   return isRestricted(current) ? [other, current] : [current, other];
 }
 
+/** Read order: current instance first, unless it is known-restricted. */
+function readOrder(): StorageInstance[] {
+  return storageOrder();
+}
+
 /** Write order: never pick an instance currently known to be restricted. */
 function writeOrder(): StorageInstance[] {
-  const current = currentInstance();
-  const other = otherInstance();
-  if (!other) return [current];
-  return isRestricted(current) ? [other, current] : [current, other];
+  return storageOrder();
 }
 
 let client: SupabaseClient | null = null;
 let secondaryClient: SupabaseClient | null = null;
 
-function supabaseFor(instance: StorageInstance): SupabaseClient {
+/**
+ * The client behind every storage operation. A configured S3 bucket (Railway's
+ * paid `app-uploads` bucket) takes precedence over the Supabase projects,
+ * whose egress quota was blocking uploads. Both storage "instances" resolve to
+ * that single bucket, so existing `/objects/secondary/...` paths keep working.
+ */
+function storageClientFor(instance: StorageInstance): S3StorageLike {
+  const s3 = createS3StorageClient();
+  if (s3) return s3;
+
+  let supabase: SupabaseClient;
   if (instance === "secondary" && process.env.SECONDARY_SUPABASE_URL?.trim()) {
     if (!secondaryClient) {
       secondaryClient = createClient(supabaseUrl("secondary"), serviceRoleKey("secondary"), {
         auth: { persistSession: false, autoRefreshToken: false },
       });
     }
-    return secondaryClient;
+    supabase = secondaryClient;
+  } else {
+    if (!client) {
+      client = createClient(supabaseUrl("primary"), serviceRoleKey("primary"), {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+    }
+    supabase = client;
   }
-  if (!client) {
-    client = createClient(supabaseUrl("primary"), serviceRoleKey("primary"), {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-  }
-  return client;
+  return supabase as unknown as S3StorageLike;
 }
 
 const ensuredBuckets = new Map<string, Promise<void>>();
@@ -219,7 +238,7 @@ export const MAX_STORAGE_UPLOAD_BYTES = 50 * 1024 * 1024;
  */
 async function ensureBucketOn(instance: StorageInstance): Promise<void> {
   const bucket = storageBucket(instance);
-  const storage = supabaseFor(instance).storage;
+  const storage = storageClientFor(instance).storage;
   const { error } = await storage.createBucket(bucket, {
     public: false,
     fileSizeLimit: MAX_STORAGE_UPLOAD_BYTES,
@@ -431,7 +450,7 @@ export class ObjectStorageService {
       const path = `health-checks/cad-${randomUUID()}`;
       try {
         await ensureBucket("primary");
-        const storage = supabaseFor("primary").storage.from(bucket);
+        const storage = storageClientFor("primary").storage.from(bucket);
         const { error } = await storage.upload(path, Buffer.from("ok"), {
           contentType: "text/plain",
           upsert: false,
@@ -464,7 +483,7 @@ export class ObjectStorageService {
    */
   async mintChunkUpload(storagePath: string, instance: StorageInstance = currentInstance()): Promise<string> {
     await ensureBucket(instance);
-    const { data, error } = await supabaseFor(instance)
+    const { data, error } = await storageClientFor(instance)
       .storage.from(storageBucket(instance))
       .createSignedUploadUrl(storagePath, { upsert: false });
     if (error || !data?.signedUrl) {
@@ -476,7 +495,7 @@ export class ObjectStorageService {
   /** Sign a download URL on one instance, for the same reason as above. */
   async signDownloadUrl(storagePath: string, expiresInSeconds = 900, instance: StorageInstance = currentInstance()): Promise<string> {
     await ensureBucket(instance);
-    const { data, error } = await supabaseFor(instance)
+    const { data, error } = await storageClientFor(instance)
       .storage.from(storageBucket(instance))
       .createSignedUrl(storagePath, expiresInSeconds);
     if (error || !data?.signedUrl) {
@@ -488,7 +507,7 @@ export class ObjectStorageService {
   async mintUpload(): Promise<{ uploadURL: string; objectPath: string }> {
     const id = randomUUID();
     const { value, instance } = await writeWithFailover("Failed to mint upload URL", async (target) => {
-      const { data, error } = await supabaseFor(target)
+      const { data, error } = await storageClientFor(target)
         .storage.from(storageBucket(target))
         .createSignedUploadUrl(`uploads/${id}`, { upsert: false });
       if (error || !data?.signedUrl) {
@@ -503,7 +522,7 @@ export class ObjectStorageService {
     const objectId = randomUUID();
     const path = `team-assessments/${teamId}/${interviewerId}/${assessmentId}/${objectId}`;
     const { value, instance } = await writeWithFailover("Failed to mint assessment upload URL", async (target) => {
-      const { data, error } = await supabaseFor(target)
+      const { data, error } = await storageClientFor(target)
         .storage.from(storageBucket(target))
         .createSignedUploadUrl(path, { upsert: false });
       if (error || !data?.signedUrl) throw new Error(error?.message ?? "unknown error");
@@ -518,7 +537,7 @@ export class ObjectStorageService {
     for (const instance of readOrder()) {
       try {
         await ensureBucketForWrite(instance);
-        const { data, error } = await supabaseFor(instance)
+        const { data, error } = await storageClientFor(instance)
           .storage.from(storageBucket(instance))
           .list("uploads", {
             limit,
@@ -565,7 +584,7 @@ export class ObjectStorageService {
     contentType: string,
     instance: StorageInstance = currentInstance(),
   ): Promise<void> {
-    const { error } = await supabaseFor(instance)
+    const { error } = await storageClientFor(instance)
       .storage.from(storageBucket(instance))
       .upload(storagePath, data, { contentType, upsert: true });
     if (error) {
@@ -578,7 +597,7 @@ export class ObjectStorageService {
     storagePath: string,
     instance: StorageInstance = currentInstance(),
   ): Promise<{ data: Buffer; contentType: string } | null> {
-    const { data, error } = await supabaseFor(instance)
+    const { data, error } = await storageClientFor(instance)
       .storage.from(storageBucket(instance))
       .download(storagePath);
     if (error || !data) return null;
@@ -588,7 +607,7 @@ export class ObjectStorageService {
   async uploadGeneratedImage(data: Buffer, contentType: string): Promise<string> {
     const id = randomUUID();
     const { instance } = await writeWithFailover("Failed to store generated image", async (target) => {
-      const { error } = await supabaseFor(target)
+      const { error } = await storageClientFor(target)
         .storage.from(storageBucket(target))
         .upload(`generated/${id}`, data, { contentType, upsert: false });
       if (error) throw new Error(error.message);
@@ -605,7 +624,7 @@ export class ObjectStorageService {
     const id = randomUUID();
     const path = `generated/cad/${teamId}/${id}`;
     const { instance } = await writeWithFailover("Failed to store generated CAD file", async (target) => {
-      const { error } = await supabaseFor(target)
+      const { error } = await storageClientFor(target)
         .storage.from(storageBucket(target))
         .upload(path, data, { contentType, upsert: false });
       if (error) throw new Error(error.message);
@@ -616,7 +635,7 @@ export class ObjectStorageService {
   async uploadChatImage(data: Buffer, contentType: string): Promise<string> {
     const id = randomUUID();
     const { instance } = await writeWithFailover("Failed to store chat attachment", async (target) => {
-      const { error } = await supabaseFor(target)
+      const { error } = await storageClientFor(target)
         .storage.from(storageBucket(target))
         .upload(`uploads/${id}`, data, { contentType, upsert: false });
       if (error) throw new Error(error.message);
@@ -628,7 +647,7 @@ export class ObjectStorageService {
     const id = randomUUID();
     const path = `team-branding/${teamId}/${id}`;
     const { instance } = await writeWithFailover("Failed to store team logo", async (target) => {
-      const { error } = await supabaseFor(target)
+      const { error } = await storageClientFor(target)
         .storage.from(storageBucket(target))
         .upload(path, data, { contentType, upsert: false });
       if (error) throw new Error(error.message);
@@ -645,7 +664,7 @@ export class ObjectStorageService {
     const id = randomUUID();
     const path = `team-branding/${teamId}/${id}`;
     const { instance } = await writeWithFailover("Failed to store team background", async (target) => {
-      const { error } = await supabaseFor(target)
+      const { error } = await storageClientFor(target)
         .storage.from(storageBucket(target))
         .upload(path, data, { contentType, upsert: false });
       if (error) throw new Error(error.message);
@@ -656,7 +675,7 @@ export class ObjectStorageService {
   async uploadBoardCardAsset(data: Buffer, contentType: string, teamId: string, boardId: string, assetId: string): Promise<string> {
     const path = `board-assets/${teamId}/${boardId}/${assetId}`;
     const { instance } = await writeWithFailover("Failed to store board card attachment", async (target) => {
-      const { error } = await supabaseFor(target)
+      const { error } = await storageClientFor(target)
         .storage.from(storageBucket(target))
         .upload(path, data, { contentType, upsert: false });
       if (error) throw new Error(error.message);
@@ -670,7 +689,7 @@ export class ObjectStorageService {
     for (const instance of resolveOrder(objectPath, readOrder())) {
       try {
         await ensureBucketForWrite(instance);
-        const { error } = await supabaseFor(instance)
+        const { error } = await storageClientFor(instance)
           .storage.from(storageBucket(instance))
           .remove([storagePath]);
         if (error) throw new Error(error.message);
@@ -692,7 +711,7 @@ export class ObjectStorageService {
   async deleteStoragePaths(paths: string[], instance: StorageInstance = currentInstance()): Promise<void> {
     if (!paths.length) return;
     await ensureBucket(instance);
-    const { error } = await supabaseFor(instance).storage.from(storageBucket(instance)).remove(paths);
+    const { error } = await storageClientFor(instance).storage.from(storageBucket(instance)).remove(paths);
     if (error) throw new Error(`Failed to delete storage objects: ${error.message}`);
   }
 
@@ -752,7 +771,7 @@ export class ObjectStorageService {
     const downloaded = await readWithFailover<{ data: Buffer; contentType: string }>(
       resolveOrder(objectPath, readOrder()),
       async (instance) => {
-        const { data, error } = await supabaseFor(instance)
+        const { data, error } = await storageClientFor(instance)
           .storage.from(storageBucket(instance))
           .download(storagePath);
         if (error || !data) {
