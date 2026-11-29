@@ -352,6 +352,8 @@ describe("AssistantModelPicker", () => {
     const toolsTab = screen.getByRole("tab", { name: "Tool permissions" });
     const remainingSettings = screen.getByTestId("assistant-settings-content");
     const toolPanel = screen.getByTestId("assistant-settings-panel-tools");
+    expect(remainingSettings.closest(".assistant-tools-popover"))
+      .toHaveAttribute("data-assistant-settings-manager", "true");
     expect(settingsTab).toHaveAttribute("aria-selected", "true");
     expect(remainingSettings).not.toHaveAttribute("hidden");
     expect(toolPanel).toHaveAttribute("hidden");
@@ -379,7 +381,13 @@ describe("AssistantModelPicker", () => {
       ".assistant-tools-popover { z-index: 110; width: 340px; max-width: calc(100vw - 24px); max-height: min(720px, var(--radix-popover-content-available-height, calc(100dvh - 24px))); overflow: hidden;",
     );
     expect(dashboardCss).toContain(
-      ".assistant-settings-panel { min-height: 0; flex: 1 1 0; overflow-y: auto; overscroll-behavior-y: contain;",
+      ".assistant-settings-views { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }",
+    );
+    expect(dashboardCss).toContain(
+      ".assistant-settings-panel { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior-y: contain;",
+    );
+    expect(dashboardCss).toContain(
+      '.assistant-tools-popover[data-assistant-settings-manager="true"] { height: min(560px, calc(100dvh - 24px)); max-height: min(560px, calc(100dvh - 24px)); }',
     );
     expect(dashboardCss).toContain(
       ".assistant-settings-tabs { display: grid; grid-template-columns: 1fr 1fr; flex: 0 0 auto;",

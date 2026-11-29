@@ -488,7 +488,12 @@ export function AssistantModelPicker({
               )}
             </button>
           </PopoverTrigger>
-          <PopoverContent align="end" sideOffset={8} className="assistant-tools-popover">
+          <PopoverContent
+            align="end"
+            sideOffset={8}
+            className="assistant-tools-popover"
+            data-assistant-settings-manager={canManageAssistantTools ? "true" : undefined}
+          >
             <div className="assistant-tools-head">
               <div>
                 <p className="assistant-tools-title">{canManageAssistantTools ? "Assistant settings" : "Your assistant connections"}</p>
