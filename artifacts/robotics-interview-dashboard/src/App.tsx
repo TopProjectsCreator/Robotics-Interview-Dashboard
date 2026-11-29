@@ -142,7 +142,7 @@ import { ChatChannelToken } from "./components/ChatChannelToken";
 import { ChatConversationDropdown } from "./components/ChatConversationDropdown";
 import { ChatFtcMentionProvider, ChatFtcMentionToken } from "./components/ChatFtcMention";
 import { ChatObjectMentionToken } from "./components/ChatObjectMentionToken";
-import { buildApplicantMentionPeople, buildChannelMentions, buildObjectMentions, buildTeamMentionPeople, findChatChannelMentions, findChatFtcMentions, findChatMentions, findChatObjectMentions, messageMentionsInterviewer, type ChatChannelMention, type ChatFtcMention, type ChatMentionMatch, type ChatMentionPerson, type ChatObjectMention } from "./lib/chat-mentions";
+import { buildApplicantMentionPeople, buildChannelMentions, buildObjectMentions, buildTeamMentionPeople, findChatChannelMentions, findChatFtcMentions, findChatMentions, findChatObjectMentions, messageMentionsInterviewer, type ChatChannelMention, type ChatFtcMention, type ChatMentionMatch, type ChatMentionPerson, type ChatObjectMention, type ChatObjectKind } from "./lib/chat-mentions";
 import { filterSlashCommands, findSlashCommandTrigger, type ChatSlashCommand } from "./lib/chatSlashCommands";
 import { isDocumentData } from "./components/documentCollaboration";
 import {
@@ -1883,7 +1883,7 @@ function ErrorState({ onRetry, compact = false }: { onRetry?: () => void; compac
 }
 
 function renderInlineMarkdown(text: string, mentionPeople: readonly ChatMentionPerson[] = [], channelRefs: readonly ChatChannelMention[] = [], onChannelOpen?: (channelId: string) => void, objectRefs: readonly ChatObjectMention[] = [], onObjectOpen?: (object: ChatObjectMention) => void, onPersonOpen?: (person: ChatMentionPerson) => void): ReactNode[] {
-  const tokenPattern = /(!\[[^\]]*\]\((?:https?:\/\/|\/api\/storage\/)[^)]+\)|\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|mailto:|\/api\/storage\/)[^)]+\)|\*[^*]+\*|_[^_]+_)/g;
+  const tokenPattern = /(\[\[artifact:(?:board|document|spreadsheet|whiteboard|calendar):[A-Za-z0-9_-]{1,120}\|[^\]]{1,80}\]\]|!\[[^\]]*\]\((?:https?:\/\/|\/api\/storage\/)[^)]+\)|\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|mailto:|\/api\/storage\/)[^)]+\)|\*[^*]+\*|_[^_]+_)/g;
   const nodes: ReactNode[] = [];
   let cursor = 0;
   let match: RegExpExecArray | null;
@@ -1926,6 +1926,12 @@ function renderInlineMarkdown(text: string, mentionPeople: readonly ChatMentionP
     if (match.index > cursor) pushText(text.slice(cursor, match.index));
     const token = match[0];
     const tokenKey = `inline-${key++}`;
+    const artifact = token.match(/^\[\[artifact:(board|document|spreadsheet|whiteboard|calendar):([A-Za-z0-9_-]{1,120})\|([^\]]{1,80})\]\]$/);
+    if (artifact) {
+      nodes.push(<a key={tokenKey} href={appRelativeUrl(`/chat?artifact=${artifact[1]}:${artifact[2]}`)} data-testid={`assistant-open-artifact-${artifact[2]}`} className="mr-1 inline-flex items-center gap-1 rounded-lg border border-[#9bcfce] bg-[#edf8f7] px-2.5 py-1 text-xs font-semibold text-[#12626a] no-underline transition hover:border-[#16869a] hover:bg-[#dff2f0]">Open {artifact[3]}</a>);
+      cursor = match.index + token.length;
+      continue;
+    }
     const image = token.match(/^!\[([^\]]*)\]\(((?:https?:\/\/|\/api\/storage\/)[^)]+)\)$/);
     if (image) {
       const customEmoji = image[1].startsWith("emoji:");
@@ -7899,6 +7905,21 @@ function InterviewChatPanel({ applicantIds, tall = false, demoMode = false }: { 
       openSpreadsheet(object.id);
     }
   };
+  // Deep link from assistant-created artifacts: /chat?artifact=board:<id>.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = new URLSearchParams(window.location.search).get("artifact");
+    if (!raw) return;
+    const separator = raw.indexOf(":");
+    const kind = raw.slice(0, separator);
+    const id = raw.slice(separator + 1);
+    if (!id || !["board", "document", "spreadsheet", "whiteboard", "calendar"].includes(kind)) return;
+    openMentionedObject({ token: id, id, title: id, detail: kind, kind: kind as ChatObjectKind, idToken: true });
+    const url = new URL(window.location.href);
+    url.searchParams.delete("artifact");
+    window.history.replaceState({}, "", url);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const selectMention = (person: ChatMentionPerson) => selectMentionToken(person.token);
   const selectMentionSuggestion = (suggestion: (typeof filteredMentionSuggestions)[number]) => {
     if (suggestion.kind === "person") selectMention(suggestion.person);
@@ -8700,7 +8721,7 @@ function InterviewChatPanel({ applicantIds, tall = false, demoMode = false }: { 
             chatContext,
             ...(chatAssistantDisabledTools.length ? { disabledTools: chatAssistantDisabledTools } : {}),
             toolExposure: chatToolExposure,
-          },
+          } as AssistantInput & { toolExposure?: AssistantToolExposureMode },
         });
         assistantReplyForRetry = {
           answer: response.answer,

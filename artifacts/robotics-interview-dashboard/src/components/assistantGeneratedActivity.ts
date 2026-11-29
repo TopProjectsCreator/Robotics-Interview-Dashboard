@@ -138,7 +138,6 @@ export const GENERATED_ACTIVITY_LABELS: Record<string, string> = {
   "get_seating_settings": "Get seating chart dimensions",
   "update_seating_settings": "Resize the seating chart (out-of-bounds seats are cleared)",
   "assign_seat": "Seat an applicant (occupant swaps into their old seat; row/col -1 unseats)",
-  "stream_settings_assistant": "Ask the signed-in admin's settings-only assistant",
   "list_owned_assistant_scheduled_tasks": "List recurring assistant tasks owned by the signed-in account",
   "manage_owned_assistant_scheduled_task": "Manage one of the signed-in account's recurring assistant tasks",
   "answer_assistant_question": "Submit answers to a pending assistant question",

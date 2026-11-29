@@ -189,3 +189,15 @@ test("scripted mode exposes only the gateway tool", () => {
   assert.match(workspaceSource, /The only tool exposed to you in this mode is this gateway/);
   assert.match(workspaceSource, /Never try to call the individual tool names directly/);
 });
+
+test("assistant-created artifacts get an open button in the answer", () => {
+  const routeSource = readFileSync(new URL("../routes/robotics.ts", import.meta.url), "utf8");
+  assert.match(routeSource, /imageMarkdowns\.push\(`\[\[artifact:\$\{createdKind\}/);
+  const appSource = readFileSync(
+    new URL("../../../robotics-interview-dashboard/src/App.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(appSource.includes("artifact:(?:board|document|spreadsheet|whiteboard|calendar)"), "artifact open tokens must be rendered");
+  assert.match(appSource, /assistant-open-artifact-/);
+  assert.match(appSource, /new URLSearchParams\(window\.location\.search\)\.get\("artifact"\)/);
+});

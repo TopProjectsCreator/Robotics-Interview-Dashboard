@@ -198,12 +198,9 @@ import {
   UpdateSpreadsheetBody,
   UpdateSpreadsheetParams,
   UpdateSpreadsheetResponse,
-  SETTINGS_CAPABILITIES,
   type SettingsCapabilityId,
-  StreamSettingsAssistantBody,
-  type SettingsAssistantInput,
 } from "@workspace/api-zod";
-import { getConfiguredTeamProviderModel, teamAssistantAI } from "../lib/teamAssistantAi";
+import { AssistantToolsUnavailableError, getConfiguredTeamProviderModel, teamAssistantAI } from "../lib/teamAssistantAi";
 import { getTeamAssistantProvider } from "../lib/assistantProviderConfiguration";
 import { AssistantProviderRequestError } from "../lib/assistantProviderAdapters";
 import { logger } from "../lib/logger";
@@ -319,8 +316,22 @@ import {
   type AssistantToolExposureMode,
 } from "../lib/assistantWorkspaceTools";
 import { runWorkspaceScript } from "../lib/workspaceScript";
-import { runSettingsAgent } from "../lib/assistantSettingsAgent";
-import { settingsCapabilityOperations } from "../lib/settingsCapabilityOperations";
+import {
+  SETTINGS_SCOPE,
+  SETTINGS_CONFIRM_QUESTION,
+  SETTINGS_LOCAL_UPDATE_TOOL,
+  SETTINGS_LOCAL_CAPABILITIES,
+  createSettingsConfirmation,
+  filterSettingsScopeTools,
+  isSettingsScopeWrite,
+  needsSettingsConfirmation,
+  readSettingsConfirmation,
+  settingsScopeLocalContext,
+  settingsScopeLocalValues,
+  settingsScopeSystemPrompt,
+  validateSettingsScopeLocalSetting,
+  type SettingsToolCall,
+} from "../lib/assistantSettingsScope";
 import {
   CUSTOM_WORKSPACE_TOOL_NAME_PATTERN,
   listAssistantCustomWorkspaceTools,
@@ -2282,7 +2293,7 @@ function buildAssistantBaseMessages(options: {
     // those names as callable or as "disabled" tools.
     systemMessages.push({
       role: "system",
-      content: "Tool exposure for this session is scripted: the ONLY tool available to you is execute_workspace_tools. Earlier guidance mentions named tools for workflow context — do not call them directly and do not present them as tools you have available or as tools that are disabled. Inside the script, discover callable tools with tools.catalog() and their arguments with tools.help(name), then invoke them as tools.<name>(args). When the user asks what tools you can use, run `return tools.catalog()` in the script and list those exact names in your answer or document; never list names from the generic prompt. When asked to MAKE A DOCUMENT listing your tools, use exactly this short script so every tool is included: `const doc = await tools.create_document({title:'Workspace tools'}); await tools.edit_document({documentId:doc.documentId,mode:'append',content:tools.catalogMarkdown()}); return {documentId:doc.documentId};` Always `return` script values you want to see. Never claim a workspace action is impossible because a named tool is not directly exposed.",
+      content: "Tool exposure for this session is scripted: the ONLY tool available to you is execute_workspace_tools. Earlier guidance mentions named tools for workflow context, including legacy interview/applicant tools — do not call them directly, do not present them as tools you have available or as tools that are disabled, and do not bring up interviews unless the user explicitly asks about them or for the full tool inventory. Inside the script, discover callable tools with tools.catalog() and their arguments with tools.help(name), then invoke them as tools.<name>(args). When the user asks what tools you can use, run `return tools.catalog()` in the script and list those exact names in your answer or document; never list names from the generic prompt. When asked to MAKE A DOCUMENT listing your tools, use exactly this short script so every tool is included: `const doc = await tools.create_document({title:'Workspace tools'}); await tools.edit_document({documentId:doc.documentId,mode:'append',content:tools.catalogMarkdown()}); return {documentId:doc.documentId};` Always `return` script values you want to see. Never claim a workspace action is impossible because a named tool is not directly exposed.",
     });
   }
   return [
@@ -2742,6 +2753,11 @@ async function runAssistantTools(
             );
             for (const nestedActivity of nested.activities) activities.push(nestedActivity);
             images.push(...nested.images);
+            // Artifacts created inside a script are reported by the nested run;
+            // carry their open-button tokens back to the outer answer.
+            for (const markdown of nested.imageMarkdown.split("\n\n")) {
+              if (markdown.startsWith("[[artifact:")) imageMarkdowns.push(markdown);
+            }
             const message = nested.toolMessages.find((entry) => entry.tool_call_id === nestedId);
             return {
               content: message?.content ?? JSON.stringify({ error: "The tool returned no result." }),
@@ -3524,6 +3540,29 @@ async function runAssistantTools(
       outgoingCalls.push({ id: call.id, type: "function", function: { name, arguments: call.function.arguments } });
       toolMessages.push({ role: "tool", content: result.content, tool_call_id: call.id });
       if (result.activity) activities.push(result.activity as AssistantActivity);
+      // A created artifact is useful only if the admin can open it. Append a
+      // deterministic token to the answer so the UI renders a real button
+      // regardless of what the model says about ids.
+      const createdArtifactKinds: Record<string, string> = {
+        create_board: "board",
+        create_document: "document",
+        create_spreadsheet: "spreadsheet",
+        create_whiteboard: "whiteboard",
+        create_calendar: "calendar",
+      };
+      const createdKind = createdArtifactKinds[name ?? ""];
+      if (createdKind) {
+        try {
+          const created = JSON.parse(result.content) as Record<string, unknown>;
+          const artifactId = created[`${createdKind}Id`];
+          if (created.ok !== false && typeof artifactId === "string" && /^[A-Za-z0-9_-]{1,120}$/.test(artifactId)) {
+            const title = typeof created.title === "string" ? created.title.replace(/[|\]]/g, "").slice(0, 80) : "Open artifact";
+            imageMarkdowns.push(`[[artifact:${createdKind}:${artifactId}|${title}]]`);
+          }
+        } catch {
+          // Ignore malformed tool output; the model still sees the raw result.
+        }
+      }
     } else if (ASSISTANT_FEATURE_TOOL_NAMES.has(name ?? "")) {
       // One concrete tool per dashboard endpoint. The session is minted from
       // the verified tool account so the route's own role/team gates decide
@@ -3752,7 +3791,7 @@ async function runAssistantTools(
     outgoingCalls,
     // CAD download links share the attachments channel with generated images
     // so every answer path (blocking and streaming) appends them uniformly.
-    imageMarkdown: [...imageMarkdowns, ...cadAttachments.map((attachment) => attachment.markdown)].join("\n\n"),
+    imageMarkdown: [...new Set([...imageMarkdowns, ...cadAttachments.map((attachment) => attachment.markdown)])].join("\n\n"),
     images,
     activities: detailedActivities,
     miniTools,
@@ -8943,6 +8982,10 @@ async function generateAssistantAnswer(options: GenerateAssistantAnswerOptions):
     );
   }
   let answer = completion.choices[0]?.message.content ?? "";
+  const artifactOpenTokens: string[] = [];
+  const collectArtifactTokens = (markdown: string) => {
+    for (const part of markdown.split("\n\n")) if (part.startsWith("[[artifact:")) artifactOpenTokens.push(part);
+  };
   const firstText = assistantText(completion.choices[0]?.message ?? {});
   if (firstText.fromReasoning) log.info("Assistant answered via reasoning field");
   answer = firstText.text;
@@ -9041,6 +9084,7 @@ async function generateAssistantAnswer(options: GenerateAssistantAnswerOptions):
         log.warn({ err: visionError }, "Vision follow-up failed, falling back to text-only");
       }
     }
+    collectArtifactTokens(executed.imageMarkdown);
     if (executed.imageMarkdown) answer = `${answer.trim()}\n\n${executed.imageMarkdown}`;
     const followup = activeTools.length === 0
       ? await teamAssistantAI(teamId).chat.completions.create({
@@ -9126,6 +9170,7 @@ async function generateAssistantAnswer(options: GenerateAssistantAnswerOptions):
       answer = repair.choices[0]?.message.content ?? stripPseudoToolCalls(answer);
       const repairText = assistantText(repair.choices[0]?.message ?? {});
       if (repairText.text) answer = repairText.text;
+    collectArtifactTokens(executed.imageMarkdown);
       if (executed.imageMarkdown) answer = `${answer.trim()}\n\n${executed.imageMarkdown}`;
     } else {
       answer = stripPseudoToolCalls(answer);
@@ -9174,6 +9219,7 @@ async function generateAssistantAnswer(options: GenerateAssistantAnswerOptions):
     answer = `${answer.slice(0, Math.max(0, answerLimit - 50)).trimEnd()}\n\n…(answer shortened to fit chat history limits.)`;
   }
   if (svgBlocks) answer = `${answer.trim()}\n\n${svgBlocks}`;
+  if (artifactOpenTokens.length) answer = `${answer.trim()}\n\n${[...new Set(artifactOpenTokens)].join("\n\n")}`;
   if (miniToolBlocks) answer = `${answer.trim()}\n\n${miniToolBlocks}`;
   await saveAssistantAnswer(
     conversation.id,
@@ -9575,187 +9621,6 @@ router.post("/assistant/ask", requireAdmin, async (req, res): Promise<void> => {
     req.log.error({ err: error }, "Assistant chat completion failed");
     res.status(503).json({ error: "The assistant is unavailable right now. Try again shortly." });
     return;
-  }
-});
-
-router.post("/assistant/settings", requireAdmin, async (req, res): Promise<void> => {
-  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body)
-    ? req.body as Record<string, unknown>
-    : {};
-  if (typeof body.question !== "string" || !body.question.trim() || body.question.length > 8000 ||
-      (body.confirmationToken !== undefined &&
-        (typeof body.confirmationToken !== "string" || body.confirmationToken.length > 8192))) {
-    res.status(400).json({ error: "Enter a settings question up to 8,000 characters." });
-    return;
-  }
-  const accountId = authenticatedInterviewerId(req);
-  const account = accountId ? await accountById(accountId, req) : undefined;
-  if (!account) {
-    res.status(401).json({ error: "Authentication required" });
-    return;
-  }
-  const teamId = account.teamId?.trim() || DEFAULT_TEAM_ID;
-  try {
-    const result = await runSettingsAgent({
-      question: body.question,
-      identity: {
-        accountId: account.id,
-        teamId,
-        role: account.role,
-        permissions: await permissionsForAccount({
-          role: account.role,
-          customRoleId: account.customRoleId,
-          teamId,
-        }),
-      },
-      adapter: settingsCapabilityOperations,
-      ...(typeof body.confirmationToken === "string" ? { confirmationToken: body.confirmationToken } : {}),
-      includeBrowserLocal: false,
-    });
-    res.json(result);
-  } catch (error) {
-    if (typeof body.confirmationToken === "string") {
-      res.status(400).json({ error: error instanceof Error ? error.message : "The settings confirmation could not be applied." });
-      return;
-    }
-    req.log.error({ err: error }, "Settings assistant request failed");
-    res.status(503).json({ error: "The settings assistant is unavailable right now. Try again shortly." });
-  }
-});
-
-function validateBrowserSetting(settingId: SettingsCapabilityId, value: unknown): unknown {
-  switch (settingId) {
-    case "profile.displayName":
-      if (typeof value !== "string" || value.length > 120) throw new Error("Display name must be text up to 120 characters.");
-      return value;
-    case "profile.initials":
-      if (typeof value !== "string" || value.length > 2 || !/^[a-zA-Z]*$/.test(value)) throw new Error("Avatar initials must contain up to two letters.");
-      return value.toUpperCase();
-    case "appearance.theme":
-      if (value !== "light" && value !== "dark") throw new Error("Theme must be light or dark.");
-      return value;
-    case "appearance.density":
-      if (value !== "comfortable" && value !== "compact") throw new Error("Choose comfortable or compact density.");
-      return value;
-    case "appearance.showPhotos":
-    case "appearance.reduceMotion":
-    case "live.autoRefresh":
-    case "live.realtime":
-      if (typeof value !== "boolean") throw new Error("Choose true or false for this setting.");
-      return value;
-    case "applicants.defaultSort":
-      if (typeof value !== "string" || !["rank", "queue", "score", "name", "grade", "skill", "gender", "newest", "oldest"].includes(value)) {
-        throw new Error("Choose a supported applicant sort.");
-      }
-      return value;
-    case "live.refreshMs":
-      if (typeof value !== "number" || ![3000, 10000, 30000].includes(value)) throw new Error("Choose a supported refresh interval.");
-      return value;
-    default:
-      throw new Error("Unsupported browser setting.");
-  }
-}
-
-router.post("/assistant/settings/stream", requireAdmin, async (req, res): Promise<void> => {
-  const parsed = StreamSettingsAssistantBody.safeParse(req.body);
-  if (!parsed.success || !parsed.data.question.trim()) {
-    res.status(400).json({ error: parsed.success ? "Enter a settings question." : parsed.error.message });
-    return;
-  }
-  const body: SettingsAssistantInput = parsed.data;
-  const localCapabilities = SETTINGS_CAPABILITIES.filter((item) => item.scope === "browser-local");
-  const expectedLocalKeys = new Set(localCapabilities.map((item) => item.id));
-  const suppliedLocalSettings = body.localSettings as Record<string, unknown>;
-  if (
-    Object.keys(suppliedLocalSettings).length !== expectedLocalKeys.size ||
-    Object.keys(suppliedLocalSettings).some((key) => !expectedLocalKeys.has(key as SettingsCapabilityId))
-  ) {
-    res.status(400).json({ error: "Reload Settings and try again so the current browser preferences can be read." });
-    return;
-  }
-  const localValues: Partial<Record<SettingsCapabilityId, unknown>> = {};
-  try {
-    for (const capability of localCapabilities) {
-      localValues[capability.id] = validateBrowserSetting(
-        capability.id,
-        suppliedLocalSettings[capability.id],
-      );
-    }
-  } catch (error) {
-    res.status(400).json({ error: error instanceof Error ? error.message : "Browser settings are invalid." });
-    return;
-  }
-  const accountId = authenticatedInterviewerId(req);
-  const account = accountId ? await accountById(accountId, req) : undefined;
-  if (!account) {
-    res.status(401).json({ error: "Authentication required" });
-    return;
-  }
-  const teamId = account.teamId?.trim() || DEFAULT_TEAM_ID;
-  const identity = {
-    accountId: account.id,
-    teamId,
-    role: account.role,
-    permissions: await permissionsForAccount({
-      role: account.role,
-      customRoleId: account.customRoleId,
-      teamId,
-    }),
-  };
-  const adapter = {
-    validate(settingId: SettingsCapabilityId, value: unknown) {
-      const capability = SETTINGS_CAPABILITIES.find((item) => item.id === settingId);
-      return capability?.scope === "browser-local"
-        ? validateBrowserSetting(settingId, value)
-        : settingsCapabilityOperations.validate(settingId, value);
-    },
-    async read(settingId: SettingsCapabilityId, agentIdentity: typeof identity) {
-      const capability = SETTINGS_CAPABILITIES.find((item) => item.id === settingId);
-      if (capability?.scope !== "browser-local") return settingsCapabilityOperations.read(settingId, agentIdentity);
-      if (!(settingId in localValues)) throw new Error("That browser setting is not available in this Settings view.");
-      return localValues[settingId];
-    },
-    async update(settingId: SettingsCapabilityId, value: unknown, agentIdentity: typeof identity) {
-      const capability = SETTINGS_CAPABILITIES.find((item) => item.id === settingId);
-      if (capability?.scope !== "browser-local") return settingsCapabilityOperations.update(settingId, value, agentIdentity);
-      const saved = validateBrowserSetting(settingId, value);
-      localValues[settingId] = saved;
-      return saved;
-    },
-  };
-  let disconnected = false;
-  res.on("close", () => { disconnected = true; });
-  res.status(200);
-  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders();
-  const send = (message: Record<string, unknown>) => {
-    if (!disconnected && !res.writableEnded) {
-      res.write(`data: ${JSON.stringify(message)}\n\n`);
-      (res as ExpressResponse & { flush?: () => void }).flush?.();
-    }
-  };
-  try {
-    const result = await runSettingsAgent({
-      question: body.question,
-      history: body.history,
-      identity,
-      adapter,
-      ...(body.confirmationToken ? { confirmationToken: body.confirmationToken } : {}),
-      onProgress: (activity) => send({ activity }),
-    });
-    send({ done: true, result });
-  } catch (error) {
-    if (body.confirmationToken) {
-      send({ error: error instanceof Error ? error.message : "The settings confirmation could not be applied." });
-    } else {
-      req.log.error({ err: error }, "Settings assistant request failed");
-      send({ error: "The settings assistant is unavailable right now. Try again shortly." });
-    }
-  } finally {
-    if (!res.writableEnded) res.end();
   }
 });
 
@@ -10363,6 +10228,20 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
     return;
   }
   const teamId = await requestTeamId(req);
+  const settingsScope = parsed.data.scope === SETTINGS_SCOPE;
+  if (settingsScope && account.role !== "coordinator" && account.role !== "admin") {
+    res.status(403).json({ error: "Settings assistant access requires a coordinator or admin account." });
+    return;
+  }
+  let settingsLocal: Partial<Record<SettingsCapabilityId, unknown>> = {};
+  if (settingsScope) {
+    try {
+      settingsLocal = settingsScopeLocalValues(parsed.data.settingsLocal);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Browser settings are invalid." });
+      return;
+    }
+  }
   const delegatedRunId = req.get("x-assistant-run-id")?.trim();
   const requestedBuilderRunId = req.get("x-assistant-builder-run-id")?.trim();
   let delegatedRun: typeof assistantPromptRunsTable.$inferSelect | undefined;
@@ -10392,8 +10271,8 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
     res.status(404).json({ error: "Queued assistant prompt not found." });
     return;
   }
-  const mcpOnly = account.role !== "coordinator";
-  const isCustomWorkspaceBuilderRun = !mcpOnly && isCustomWorkspaceBuilderPrompt(parsed.data.question);
+  const mcpOnly = !settingsScope && account.role !== "coordinator";
+  const isCustomWorkspaceBuilderRun = !mcpOnly && !settingsScope && isCustomWorkspaceBuilderPrompt(parsed.data.question);
   const builderRunId = isCustomWorkspaceBuilderRun
     ? (delegatedRun ? requestedBuilderRunId : randomUUID())
     : undefined;
@@ -10409,6 +10288,11 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
   if (!conversation) {
     res.status(404).json({ error: "Assistant conversation not found" });
     return;
+  }
+  if (settingsScope && !parsed.data.conversationId && conversation.title === "New conversation") {
+    await db.update(assistantConversationsTable)
+      .set({ title: "[Settings] Settings assistant" })
+      .where(and(eq(assistantConversationsTable.id, conversation.id), teamFilter(assistantConversationsTable.teamId, teamId)));
   }
   const partsMode = conversation.title.startsWith("[Parts] ");
   let continuationConnectedEndpointUrl: string | undefined;
@@ -10428,13 +10312,17 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
     });
     if (connection) continuationConnectedEndpointUrl = connection.endpointUrl;
   }
-    const disabledTools = await disabledAssistantToolsForAccount(teamId, account,
-    (parsed.data as unknown as Record<string, unknown>).disabledTools,
-  );
-  const toolExposure = parseAssistantToolExposure(
-    (req.body as Record<string, unknown> | undefined)?.toolExposure,
-  );
-  const applicableSkills = mcpOnly ? [] : findRelevantAssistantSkills(
+    const disabledTools = settingsScope
+    ? new Set<string>()
+    : await disabledAssistantToolsForAccount(teamId, account,
+      (parsed.data as unknown as Record<string, unknown>).disabledTools,
+    );
+  // Settings scope is always direct: the model sees named tools and every
+  // activity pill, and a client cannot silently switch it to the script gateway.
+  const toolExposure = settingsScope
+    ? ("direct" as const)
+    : parseAssistantToolExposure((req.body as Record<string, unknown> | undefined)?.toolExposure);
+  const applicableSkills = mcpOnly || settingsScope ? [] : findRelevantAssistantSkills(
     parsed.data.question,
     await getEnabledAssistantSkills(teamId),
   );
@@ -10452,7 +10340,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
     skillTools?.add("rename_custom_workspace_file");
     skillTools?.add("execute_workspace_tools");
   }
-  const mcpConnectionRequestEnabled = assistantMcpConnectionRequestEnabled({
+  const mcpConnectionRequestEnabled = !settingsScope && assistantMcpConnectionRequestEnabled({
     coordinator: !mcpOnly,
     partsMode,
     disabled: isAssistantToolDisabled(ASSISTANT_MCP_CONNECTION_REQUEST_TOOL.function.name, disabledTools),
@@ -10501,13 +10389,33 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
     ],
     applicableSkills,
   );
-  const scriptCatalog = assistantScriptCatalog(eligibleTools);
-  const { exposed: exposedTools } = splitAssistantToolsByExposure(eligibleTools, toolExposure);
+  // Server-enforced settings scope: the allowlist is applied to declarations,
+  // the script catalog and the dispatch set together, so a model cannot reach
+  // a general assistant tool even through a pseudo-call or a script.
+  const scopedEligibleTools = settingsScope ? filterSettingsScopeTools(eligibleTools) : eligibleTools;
+  const scriptCatalog = assistantScriptCatalog(scopedEligibleTools);
+  const { exposed: exposedTools } = splitAssistantToolsByExposure(scopedEligibleTools, toolExposure);
   const exposedToolsWithGateway = toolExposure === "execute"
     ? exposedTools.map((tool) => (tool.function.name === ASSISTANT_EXECUTE_TOOLS_NAME
       ? { ...tool, function: { ...tool.function, description: buildExecuteToolsDescription(scriptCatalog) } }
       : tool))
     : exposedTools;
+  const settingsLocalUpdateTool = {
+    type: "function" as const,
+    function: {
+      name: SETTINGS_LOCAL_UPDATE_TOOL,
+      description: "Change one browser-local preference. The value is validated and applied by the Settings UI when the answer finishes. Only use this for settings listed as CURRENT BROWSER PREFERENCES.",
+      parameters: {
+        type: "object",
+        properties: {
+          settingId: { type: "string", enum: SETTINGS_LOCAL_CAPABILITIES },
+          value: {},
+        },
+        required: ["settingId", "value"],
+        additionalProperties: false,
+      },
+    },
+  };
   let activeTools = mcpOnly
     ? [
       ...filterDisabledAssistantTools(onshapeTools, disabledTools),
@@ -10518,6 +10426,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
       ),
     ]
     : exposedToolsWithGateway;
+  if (settingsScope) activeTools = [...activeTools, settingsLocalUpdateTool];
   // Scripted mode must expose exactly the gateway, never the individual
   // tools as well. The split helper already does this for the normal path;
   // this also covers the mcpOnly/automation path, which has its own list.
@@ -10529,7 +10438,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
   if (activeTeamProvider && !isTeamImageGenerationSupported(activeTeamProvider)) {
     activeTools = activeTools.filter((tool) => tool.function.name !== "generate_image");
   }
-  const forceCustomWorkspace = !mcpOnly && shouldForceCustomWorkspaceTool(parsed.data.question) &&
+  const forceCustomWorkspace = !mcpOnly && !settingsScope && shouldForceCustomWorkspaceTool(parsed.data.question) &&
     !disabledTools.has("create_custom_workspace") &&
     (!skillTools || skillTools.has("create_custom_workspace"));
   const disabledNotice = disabledAssistantToolsNotice(disabledTools);
@@ -10605,6 +10514,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
   let liveWebContext = "";
   if (
     !mcpOnly &&
+    !settingsScope &&
     !isAssistantToolDisabled("web_search", disabledTools) &&
     (!skillTools || skillTools.has("web_search")) &&
     needsWebSearch(parsed.data.question)
@@ -10632,11 +10542,17 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
       chatContext: (parsed.data as unknown as Record<string, unknown>).chatContext as { author?: unknown; message?: unknown }[] | undefined,
     }),
   });
-  if (!partsMode) {
+  if (!partsMode && !settingsScope) {
     baseMessages.splice(baseMessages.length - 1, 0, { role: "system" as const, content: ASSISTANT_AUTOMATION_PROMPT });
   }
   if (mcpOnly) {
     baseMessages[baseMessages.length - 1].content = `Question: ${parsed.data.question}`;
+  }
+  if (settingsScope) {
+    baseMessages.splice(baseMessages.length - 1, 0,
+      { role: "system" as const, content: settingsScopeSystemPrompt() },
+      { role: "user" as const, content: settingsScopeLocalContext(settingsLocal) },
+    );
   }
   const skillGuidance = assistantSkillInstructions(applicableSkills);
   if (skillGuidance) {
@@ -10949,8 +10865,21 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
       }
       return result;
     };
+    // Settings approval resumes the signed tool calls directly. No new
+    // planning pass runs, so the model cannot substitute a different write.
+    const settingsConfirmation = settingsScope && parsed.data.confirmationToken
+      ? readSettingsConfirmation(parsed.data.confirmationToken, { accountId: account.id, teamId })
+      : undefined;
+    if (settingsConfirmation && parsed.data.question.trim().toLocaleLowerCase() !== SETTINGS_CONFIRM_QUESTION) {
+      throw new Error('Send "confirm" as the question when approving a settings change.');
+    }
+    const settingsApprovedCallIds = new Set<string>(settingsConfirmation?.calls.map((call) => call.id) ?? []);
     try {
-      first = await firstPass();
+      if (settingsConfirmation) {
+        first = { text: "", reasoning: "", calls: settingsConfirmation.calls as SettingsToolCall[] };
+      } else {
+        first = await firstPass();
+      }
     } catch (toolError) {
       if (isRateLimit(toolError)) {
         req.log.warn("Assistant stream hit free-tier rate limit, waiting 8s before retry");
@@ -10967,7 +10896,14 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
     // planning filler ("I'll look that up...") — the real answer comes from
     // follow-ups, so seed empty and accumulate those instead.
     let answer = first.calls.length > 0 ? "" : first.text;
+    const artifactOpenTokens: string[] = [];
+    const collectArtifactTokens = (markdown: string) => {
+      for (const part of markdown.split("\n\n")) if (part.startsWith("[[artifact:")) artifactOpenTokens.push(part);
+    };
     const activities: AssistantActivity[] = [];
+    const settingsLocalUpdates: Partial<Record<SettingsCapabilityId, unknown>> = {};
+    const settingsChanges: { tool: string; detail: string }[] = [];
+    let settingsPendingConfirmation = false;
     const previewedPaths = new Set<string>();
     // SVGs the model has previewed and then explicitly confirmed via show_svg.
     const svgState: AssistantSvgState = { previews: new Set(), approved: [] };
@@ -10984,10 +10920,69 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
     const thread: AssistantThreadMessage[] = [...baseMessages];
     let streamCalls = first.calls;
     let streamRound = 0;
+    const interceptSettingsCalls = (calls: { id: string; function: { name: string; arguments: string }; type?: "function" }[]) => {
+      const remaining: typeof calls = [];
+      const toolMessages: { role: "tool"; content: string; tool_call_id: string }[] = [];
+      const interceptedCalls: typeof calls = [];
+      const risky: SettingsToolCall[] = [];
+      for (const call of calls) {
+        const name = call.function.name;
+        if (name === SETTINGS_LOCAL_UPDATE_TOOL && !settingsApprovedCallIds.has(call.id)) {
+          interceptedCalls.push(call);
+          try {
+            const args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
+            const settingId = String(args.settingId ?? "");
+            if (!("value" in args)) throw new Error("A setting value is required.");
+            if (!SETTINGS_LOCAL_CAPABILITIES.some((id) => id === settingId)) {
+              throw new Error("That browser setting is not available in this Settings view.");
+            }
+            const saved = validateSettingsScopeLocalSetting(settingId as SettingsCapabilityId, args.value);
+            settingsLocal[settingId as SettingsCapabilityId] = saved;
+            settingsLocalUpdates[settingId as SettingsCapabilityId] = saved;
+            settingsChanges.push({ tool: name, detail: `Updated ${settingId} in this browser.` });
+            const activity = { tool: name, detail: `Updated ${settingId} in this browser.` };
+            activities.push(activity);
+            send({ activity, activityIndex: activities.length - 1 });
+            toolMessages.push({
+              role: "tool" as const,
+              content: JSON.stringify({ settingId, saved, appliedByUI: true }),
+              tool_call_id: call.id,
+            });
+          } catch (error) {
+            toolMessages.push({
+              role: "tool" as const,
+              content: JSON.stringify({ error: error instanceof Error ? error.message : "The browser setting could not be changed." }),
+              tool_call_id: call.id,
+            });
+          }
+          continue;
+        }
+        if (needsSettingsConfirmation(name) && !settingsApprovedCallIds.has(call.id)) {
+          risky.push({ ...call, type: "function" as const });
+          interceptedCalls.push(call);
+          continue;
+        }
+        remaining.push(call);
+      }
+      if (risky.length > 0) {
+        const confirmation = createSettingsConfirmation(risky, { accountId: account.id, teamId });
+        settingsPendingConfirmation = true;
+        send({ confirmation });
+        for (const call of risky) {
+          toolMessages.push({
+            role: "tool" as const,
+            content: JSON.stringify({ confirmationRequired: true, ...confirmation, tool: call.function.name }),
+            tool_call_id: call.id,
+          });
+        }
+      }
+      return { remaining, toolMessages, interceptedCalls };
+    };
     while (streamCalls.length > 0) {
       if (promptAbort.signal.aborted) break;
       send({ status: "working" });
-      const executed = await runAssistantTools(streamCalls, JSON.stringify(context), {
+      const intercepted = settingsScope ? interceptSettingsCalls(streamCalls) : undefined;
+      const executed = await runAssistantTools(intercepted?.remaining ?? streamCalls, JSON.stringify(context), {
         renameConversation: async (title: string) => {
           await db.update(assistantConversationsTable).set({ title, updatedAt: new Date() }).where(and(eq(assistantConversationsTable.id, conversation.id), teamFilter(assistantConversationsTable.teamId, teamId)));
         },
@@ -11026,6 +11021,11 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
       }
       const activityStartIndex = activities.length;
       activities.push(...executed.activities);
+      if (settingsScope) {
+        for (const activity of executed.activities) {
+          if (isSettingsScopeWrite(activity.tool)) settingsChanges.push({ tool: activity.tool, detail: activity.detail });
+        }
+      }
       if (builderRunId && executed.outgoingCalls.length > 0) {
         activities.push({
           tool: "assistant_progress",
@@ -11065,20 +11065,24 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
         }
         break;
       }
-      if (executed.outgoingCalls.length === 0) break;
+      if (executed.outgoingCalls.length === 0 && !intercepted?.interceptedCalls.length) break;
       req.log.info({ tools: executed.outgoingCalls.map((call) => call.function.name), round: streamRound }, "Assistant stream tools executed");
       thread.push({
         role: "assistant" as const,
         content: answer || null,
-        tool_calls: executed.outgoingCalls,
+        tool_calls: [
+          ...(intercepted?.interceptedCalls ?? []).map((call) => ({ ...call, type: "function" as const })),
+          ...executed.outgoingCalls,
+        ],
       });
-      thread.push(...executed.toolMessages);
+      thread.push(...(intercepted?.toolMessages ?? []), ...executed.toolMessages);
       const seenImages = executed.images.filter((image) => image.dataUrl);
       if (seenImages.length > 0) {
         const selectedProvider = await getTeamAssistantProvider(teamId);
         if (selectedProvider && !selectedProvider.model.inputModalities.includes("image")) {
           const limitation = "The configured model generated the image but cannot analyze image input. Choose a vision-capable model to enable image review.";
           answer = appendAnswer(answer, limitation);
+      collectArtifactTokens(executed.imageMarkdown);
           if (executed.imageMarkdown) {
             answer = `${answer.trim()}\n\n${executed.imageMarkdown}`;
             send({ delta: `\n\n${executed.imageMarkdown}` });
@@ -11107,6 +11111,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
           );
           if (!seen.text.trim()) throw new Error("empty vision answer");
           answer = appendAnswer(answer, seen.text);
+      collectArtifactTokens(executed.imageMarkdown);
           if (executed.imageMarkdown) {
             answer = `${answer.trim()}\n\n${executed.imageMarkdown}`;
             send({ delta: `\n\n${executed.imageMarkdown}` });
@@ -11116,6 +11121,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
           req.log.warn({ err: visionError }, "Vision stream follow-up failed, falling back to text-only");
           const followup = await streamPass([...thread], true);
           answer = appendAnswer(answer, followup.text);
+      collectArtifactTokens(executed.imageMarkdown);
           if (executed.imageMarkdown) {
             answer = `${answer.trim()}\n\n${executed.imageMarkdown}`;
             send({ delta: `\n\n${executed.imageMarkdown}` });
@@ -11128,6 +11134,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
       }
       const followup = await streamPass([...thread], true);
       answer = appendAnswer(answer, followup.text);
+      collectArtifactTokens(executed.imageMarkdown);
       if (executed.imageMarkdown) {
         answer = `${answer.trim()}\n\n${executed.imageMarkdown}`;
         send({ delta: `\n\n${executed.imageMarkdown}` });
@@ -11208,6 +11215,7 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
             { role: "user" as const, content: `Tool results for the admin's question:\n${toolContext}\n\nNow answer the admin's question directly, with brief citations where relevant.` },
           ], false);
           answer = repair.text || stripPseudoToolCalls(answer);
+      collectArtifactTokens(executed.imageMarkdown);
           if (executed.imageMarkdown) {
             answer = `${answer.trim()}\n\n${executed.imageMarkdown}`;
             send({ delta: `\n\n${executed.imageMarkdown}` });
@@ -11309,6 +11317,11 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
       builderRunCompleted = true;
     }
     try {
+    if (artifactOpenTokens.length) {
+      const delta = `\n\n${[...new Set(artifactOpenTokens)].join("\n\n")}`;
+      answer = `${answer.trim()}${delta}`;
+      send({ delta });
+    }
       await saveAssistantAnswer(
         conversation.id,
         parsed.data.question,
@@ -11343,15 +11356,29 @@ router.post("/assistant/ask/stream", requireAdmin, async (req, res): Promise<voi
       holdBuilderDeltas = false;
       if (answer.trim()) send({ delta: answer });
     }
-    send({ done: true, answer, activities, model });
+    send({
+      done: true,
+      answer,
+      activities,
+      model,
+      ...(settingsScope ? {
+        settings: {
+          localUpdates: settingsLocalUpdates,
+          changes: settingsChanges,
+          pendingConfirmation: settingsPendingConfirmation,
+        },
+      } : {}),
+    });
     res.end();
   } catch (error) {
     const limited = isRateLimit(error);
     const providerFailure = error instanceof AssistantProviderRequestError;
     const failureStatus = providerFailure ? error.status : limited ? 429 : 503;
-    const failureMessage = providerFailure
+    const failureMessage = error instanceof AssistantToolsUnavailableError
       ? error.message
-      : limited ? "The assistant is busy right now. Try again in a moment." : "Assistant is unavailable. Try again.";
+      : providerFailure
+        ? error.message
+        : limited ? "The assistant is busy right now. Try again in a moment." : "Assistant is unavailable. Try again.";
     const cancelled = promptAbort.signal.aborted;
     await finishAssistantUsagePrompt(usageContext, cancelled ? "cancelled" : "failed").catch((saveError) =>
       req.log.warn({ err: saveError }, "Assistant usage outcome could not be saved"),

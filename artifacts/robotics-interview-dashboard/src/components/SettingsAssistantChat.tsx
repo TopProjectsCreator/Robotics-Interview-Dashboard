@@ -1,97 +1,112 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import type { AuthSession } from "@workspace/api-client-react";
-import { ArrowUp, Check, CircleAlert, LoaderCircle, LockKeyhole, RotateCcw, Settings2, ShieldCheck, X } from "lucide-react";
+import type { AssistantActivity, AssistantConversation, AssistantConversationList, AssistantModel, AssistantModelList, AuthSession } from "@workspace/api-client-react";
+import { ArrowUp, Check, CircleAlert, History, LoaderCircle, LockKeyhole, Plus, RotateCcw, Settings2, ShieldCheck, Square, X } from "lucide-react";
 import { getStoredAuthToken } from "../authSession";
 
-type AssistantChange = { settingId: string; value: unknown };
-type AssistantConfirmation = {
-  token: string;
-  settingId: string;
-  summary: string;
-  expiresAt: string;
-};
-type AssistantResult = {
-  answer: string;
-  confirmations: AssistantConfirmation[];
-  changes: AssistantChange[];
-  localUpdates: Record<string, unknown>;
-  model?: string;
-};
-type ProgressActivity = {
-  action: "read_setting" | "propose_setting_change" | "update_setting";
-  settingId: string;
-  status: "started" | "complete" | "saved" | "confirmation" | "error";
-  error?: string;
-};
+type SettingsChange = { tool: string; detail: string };
+type SettingsConfirmation = { token: string; summary: string; expiresAt: string };
+type ActivityItem = AssistantActivity & { id: number; index?: number };
 type ChatTurn = {
   id: number;
   kind: "user" | "assistant";
   text: string;
-  changes?: AssistantChange[];
+  activities?: AssistantActivity[];
+  changes?: SettingsChange[];
 };
-type ProgressItem = ProgressActivity & { id: number };
+type StreamSettings = {
+  localUpdates?: Record<string, unknown>;
+  changes?: SettingsChange[];
+  pendingConfirmation?: boolean;
+};
 
 export interface SettingsAssistantChatProps {
   session: AuthSession | undefined;
   localSettings: Record<string, unknown>;
-  onApplyLocalUpdates: (updates: Record<string, unknown>) => void;
+  onApplyLocalUpdates: (updates: Record<string, unknown>) => void | Promise<void>;
   onTeamSettingsSaved: () => void;
   renderMarkdown: (source: string) => ReactNode;
 }
 
+const SETTINGS_CONVERSATION_PREFIX = "[Settings] ";
+const SETTINGS_TITLE = `${SETTINGS_CONVERSATION_PREFIX}Settings assistant`;
+const STORAGE_PREFIX = "robotics-settings-assistant-conversation:";
+const SETTINGS_SCOPE = "settings" as const;
+
 const suggestions = [
-  "What theme am I using?",
-  "Show me the team's current inbox settings",
-  "Set my dashboard to compact density",
+  "What's the current theme?",
+  "Show me the team inbox settings",
+  "Set my density to compact",
 ];
 
-function apiUrl(): string {
+// Local/browser-only writes never require refreshing server-backed team settings.
+const PERSONAL_SETTINGS_TOOLS = new Set([
+  "update_local_setting",
+  "update_personal_notepad",
+  "edit_own_feature_request",
+  "delete_own_feature_request",
+  "create_feature_request",
+  "ack_broadcast",
+  "create_snapshot",
+]);
+
+function apiPath(path: string): string {
   const base = import.meta.env.BASE_URL.endsWith("/")
     ? import.meta.env.BASE_URL
     : `${import.meta.env.BASE_URL}/`;
-  return `${base}api/assistant/settings/stream`;
+  return `${base}api${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-function settingLabel(settingId: string): string {
-  const label = settingId
-    .replace(/^team\./, "Team · ")
-    .replace(/^(profile|appearance|live|applicants)\./, "")
-    .replace(/[._]/g, " ");
-  return label.replace(/\b\w/g, (character) => character.toUpperCase());
+async function apiFetchJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body !== undefined && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const token = getStoredAuthToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(apiPath(path), { ...init, headers, credentials: "include" });
+  if (!response.ok) {
+    const body = await response.json().catch(() => undefined) as { error?: unknown } | undefined;
+    throw new Error(typeof body?.error === "string" ? body.error : `Request failed (${response.status}).`);
+  }
+  return await response.json() as T;
 }
 
-function displayValue(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (typeof value === "boolean") return value ? "On" : "Off";
-  if (value === null) return "Not set";
-  if (typeof value === "number") return String(value);
+function storageKey(session: AuthSession | undefined): string {
+  return `${STORAGE_PREFIX}${session?.interviewerId ?? "account"}:${session?.teamId ?? "team"}`;
+}
+
+function readStoredConversationId(session: AuthSession | undefined): string {
   try {
-    return JSON.stringify(value);
+    return window.localStorage.getItem(storageKey(session)) ?? "";
   } catch {
-    return String(value);
+    return "";
   }
 }
 
-function progressLabel(activity: ProgressActivity): string {
-  const subject = settingLabel(activity.settingId);
-  if (activity.status === "error") return `${subject}: ${activity.error ?? "Could not complete this step."}`;
-  if (activity.status === "confirmation") return `${subject}: waiting for your approval`;
-  if (activity.status === "saved") return `${subject}: saved`;
-  if (activity.status === "started") {
-    if (activity.action === "read_setting") return `Reading ${subject}`;
-    if (activity.action === "update_setting") return `Changing ${subject}`;
-    return `Reading ${subject} and reviewing the proposed change`;
-  }
-  if (activity.action === "read_setting") return `${subject}: read`;
-  if (activity.action === "propose_setting_change") return `${subject}: change prepared`;
-  return `${subject}: updated`;
+function conversationLabel(title: string): string {
+  return title.startsWith(SETTINGS_CONVERSATION_PREFIX)
+    ? title.slice(SETTINGS_CONVERSATION_PREFIX.length)
+    : title;
 }
 
-function progressStateLabel(activity: ProgressActivity): string {
-  if (activity.status === "started") return "Running";
-  if (activity.status === "confirmation") return "Needs approval";
-  if (activity.status === "error") return "Failed";
-  return "Done";
+function isTeamSettingsWrite(tool: string): boolean {
+  return typeof tool === "string" && tool.length > 0 && !PERSONAL_SETTINGS_TOOLS.has(tool);
+}
+
+function isSettingsChange(value: unknown): value is SettingsChange {
+  if (!value || typeof value !== "object") return false;
+  const change = value as Record<string, unknown>;
+  return typeof change.tool === "string" && typeof change.detail === "string";
+}
+
+function isActivity(value: unknown): value is AssistantActivity {
+  if (!value || typeof value !== "object") return false;
+  const activity = value as Record<string, unknown>;
+  return typeof activity.tool === "string" && typeof activity.detail === "string";
+}
+
+function formatExpiry(expiresAt: string): string {
+  const parsed = new Date(expiresAt);
+  return Number.isNaN(parsed.getTime()) ? expiresAt : parsed.toLocaleString();
 }
 
 async function readSse(
@@ -109,7 +124,13 @@ async function readSse(
       .map((line) => line.slice(5).trimStart())
       .join("\n");
     if (!data) return;
-    const parsed: unknown = JSON.parse(data);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      // A malformed frame should not discard the rest of the stream.
+      return;
+    }
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       await onFrame(parsed as Record<string, unknown>);
     }
@@ -130,6 +151,39 @@ async function readSse(
   }
 }
 
+function SettingsActivityPills({ activities }: { activities: AssistantActivity[] }) {
+  if (!activities.length) return null;
+  return (
+    <div className="mt-3 overflow-hidden rounded-xl border border-[#dce9e8] bg-[#f8faf9] dark:border-slate-700 dark:bg-slate-900/40" data-testid="settings-assistant-activities">
+      <div className="flex items-center gap-1.5 bg-[#edf4f3] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#3d6b72] dark:bg-slate-800 dark:text-teal-200">
+        <Settings2 size={12} className="text-[#16869a]" />
+        {activities.length} tool call{activities.length > 1 ? "s" : ""}
+      </div>
+      <div className="divide-y divide-[#edf1f1] dark:divide-slate-700">
+        {activities.map((activity, index) => (
+          <div key={`${activity.tool}-${index}`} className="flex items-start gap-2.5 px-3 py-2" data-testid="settings-assistant-activity" data-tool={activity.tool}>
+            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#dce9e8] bg-white text-[#16869a] dark:border-slate-600 dark:bg-slate-800 dark:text-teal-300">
+              <Settings2 size={12} aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-xs font-semibold leading-none text-[#38555e] dark:text-slate-100">{activity.tool}</p>
+              <p className="mt-1 truncate text-xs leading-none text-[#7c8c91] dark:text-slate-300" title={activity.detail}>
+                {activity.detail || "—"}
+              </p>
+              {(activity.input || activity.output) && <details className="mt-1.5">
+                <summary className="cursor-pointer text-[11px] font-medium text-[#16869a] dark:text-teal-300">Tool call details</summary>
+                {activity.input && <><span className="mt-1 block text-[10px] font-semibold uppercase text-[#52666e] dark:text-slate-300">Input</span><pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-white p-2 text-[11px] leading-4 text-[#33464d] dark:bg-slate-950 dark:text-slate-200">{activity.input}</pre></>}
+                {activity.output && <><span className="mt-1 block text-[10px] font-semibold uppercase text-[#52666e] dark:text-slate-300">Result</span><pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-white p-2 text-[11px] leading-4 text-[#33464d] dark:bg-slate-950 dark:text-slate-200">{activity.output}</pre></>}
+              </details>}
+            </div>
+            <Check size={12} className="mt-1 shrink-0 text-[#3aa582]" aria-hidden="true" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function SettingsAssistantChat({
   session,
   localSettings,
@@ -140,110 +194,359 @@ export function SettingsAssistantChat({
   const allowed = session?.authenticated === true && (session.role === "coordinator" || session.role === "admin");
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<ChatTurn[]>([]);
-  const [progress, setProgress] = useState<ProgressItem[]>([]);
+  const [activities, setActivities] = useState<ActivityItem[]>([]);
+  const [streamText, setStreamText] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<AssistantConfirmation | null>(null);
+  const [pending, setPending] = useState<SettingsConfirmation | null>(null);
+  const [model, setModel] = useState("");
+  const [models, setModels] = useState<AssistantModel[]>([]);
+  const [conversations, setConversations] = useState<AssistantConversation[]>([]);
+  const [conversationId, setConversationId] = useState(() => readStoredConversationId(session));
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [lastQuestion, setLastQuestion] = useState("");
+  const [lastToken, setLastToken] = useState("");
+
   const nextId = useRef(0);
+  const streamRef = useRef("");
+  const activitiesRef = useRef<ActivityItem[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+  const activeIdRef = useRef(conversationId);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (transcriptRef.current) transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
-  }, [turns, progress, pending]);
+  }, [turns, activities, streamText, pending, error, notice]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  const send = async (question: string, confirmation?: AssistantConfirmation) => {
-    const trimmed = question.trim();
-    if (!allowed || busy || (!trimmed && !confirmation)) return;
-    setError("");
-    setProgress([]);
-    if (!confirmation) setPending(null);
-    setBusy(true);
-    if (!confirmation) {
-      setTurns((current) => [...current, { id: ++nextId.current, kind: "user", text: trimmed }]);
-      setDraft("");
+  useEffect(() => {
+    if (conversationId) {
+      try {
+        window.localStorage.setItem(storageKey(session), conversationId);
+      } catch {
+        // Private browsing can deny storage.
+      }
     }
+  }, [conversationId, session]);
+
+  const loadMessages = async (id: string) => {
+    const response = await apiFetchJson<{ items?: { question?: string; answer?: string; activities?: AssistantActivity[] }[] }>(
+      `/assistant/conversations/${encodeURIComponent(id)}/messages?limit=50`,
+    );
+    const restored: ChatTurn[] = [];
+    for (const item of response.items ?? []) {
+      restored.push({ id: ++nextId.current, kind: "user", text: typeof item.question === "string" ? item.question : "" });
+      restored.push({
+        id: ++nextId.current,
+        kind: "assistant",
+        text: typeof item.answer === "string" ? item.answer : "",
+        activities: Array.isArray(item.activities) ? item.activities.filter(isActivity) : [],
+      });
+    }
+    if (mountedRef.current && activeIdRef.current === id) setTurns(restored);
+  };
+
+  const loadConversations = async (mode: "initial" | "keep" | "none") => {
+    try {
+      const response = await apiFetchJson<AssistantConversationList>("/assistant/conversations");
+      const scoped = (response.items ?? [])
+        .filter((item) => item.title.startsWith(SETTINGS_CONVERSATION_PREFIX))
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+      if (!mountedRef.current) return;
+      setConversations(scoped);
+      if (mode === "none") return;
+      const stored = readStoredConversationId(session);
+      const desired = mode === "initial" && !stored ? scoped[0]?.id ?? "" : stored || activeIdRef.current;
+      const selected = desired && scoped.some((item) => item.id === desired) ? desired : scoped[0]?.id ?? "";
+      if (selected) {
+        const changed = selected !== activeIdRef.current;
+        if (changed) {
+          activeIdRef.current = selected;
+          setConversationId(selected);
+        }
+        // A stored id is already in the ref on mount, but its transcript still needs loading.
+        if (mode === "initial" || changed) await loadMessages(selected);
+      } else if (mode === "initial") {
+        activeIdRef.current = "";
+        setConversationId("");
+        setTurns([]);
+      }
+    } catch {
+      // History is best-effort; the assistant still works without it.
+    } finally {
+      if (mountedRef.current) setHistoryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!allowed) return;
+    let active = true;
+    void apiFetchJson<AssistantModelList>("/assistant/models")
+      .then((list) => {
+        if (!active || !mountedRef.current) return;
+        const options = list.items?.length ? list.items : list.catalogItems ?? [];
+        setModels(options);
+        setModel((current) => current || options[0]?.id || "");
+      })
+      .catch(() => undefined);
+    void loadConversations("initial");
+    return () => {
+      active = false;
+    };
+    // Session identity keys localStorage history; localSettings changes do not reload it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowed, session?.interviewerId, session?.teamId]);
+
+  const buildPayload = (question: string, confirmationToken?: string, id = activeIdRef.current): Record<string, unknown> => ({
+    question,
+    scope: SETTINGS_SCOPE,
+    settingsLocal: localSettings,
+    ...(model ? { model } : {}),
+    ...(id ? { conversationId: id } : {}),
+    ...(confirmationToken ? { confirmationToken } : {}),
+  });
+
+  const pushActivity = (activity: AssistantActivity, index?: number) => {
+    const id = ++nextId.current;
+    const item: ActivityItem = { ...activity, id, ...(index === undefined ? {} : { index }) };
+    if (index === undefined) {
+      activitiesRef.current.push(item);
+    } else {
+      const at = activitiesRef.current.findIndex((entry) => entry.index === index);
+      if (at >= 0) activitiesRef.current[at] = { ...item, id: activitiesRef.current[at].id };
+      else activitiesRef.current.push(item);
+    }
+    if (mountedRef.current) setActivities([...activitiesRef.current]);
+  };
+
+  const queuePrompt = async (question: string) => {
+    const trimmed = question.trim();
+    if (!allowed || !trimmed) return;
+    if (!activeIdRef.current) {
+      setNotice("Wait for this answer to finish before queueing another question.");
+      return;
+    }
+    try {
+      await apiFetchJson(`/assistant/conversations/${encodeURIComponent(activeIdRef.current)}/queue`, {
+        method: "POST",
+        body: JSON.stringify(buildPayload(trimmed)),
+      });
+      if (!mountedRef.current) return;
+      setQueuedCount((count) => count + 1);
+      setNotice("Queued — it will run after this answer finishes.");
+      setDraft("");
+    } catch (caught) {
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : "That question could not be queued.");
+    }
+  };
+
+  const send = async (question: string, confirmationToken?: string) => {
+    const trimmed = question.trim();
+    if (!allowed || busyRef.current) {
+      if (busyRef.current && trimmed && !confirmationToken) void queuePrompt(trimmed);
+      return;
+    }
+    if (!trimmed) return;
+    setError("");
+    setNotice("");
+    setPending(null);
+    setActivities([]);
+    activitiesRef.current = [];
+    setStreamText("");
+    streamRef.current = "";
+    busyRef.current = true;
+    setBusy(true);
+
+    let id = activeIdRef.current;
+    if (!id) {
+      try {
+        const created = await apiFetchJson<AssistantConversation>("/assistant/conversations", {
+          method: "POST",
+          body: JSON.stringify({ title: SETTINGS_TITLE }),
+        });
+        id = created.id;
+        activeIdRef.current = id;
+        setConversationId(id);
+      } catch (caught) {
+        busyRef.current = false;
+        setBusy(false);
+        if (mountedRef.current) {
+          setError(caught instanceof Error ? caught.message : "A settings conversation could not be started.");
+        }
+        return;
+      }
+    }
+    if (!confirmationToken) {
+      setTurns((current) => [...current, { id: ++nextId.current, kind: "user", text: trimmed }]);
+      setLastQuestion(trimmed);
+      setLastToken("");
+    } else {
+      setLastToken(confirmationToken);
+    }
+    setDraft("");
+
     const controller = new AbortController();
     abortRef.current = controller;
     let finalReceived = false;
-
+    let cancelled = false;
     try {
-      const token = getStoredAuthToken();
       const headers = new Headers({ "Content-Type": "application/json", Accept: "text/event-stream" });
+      const token = getStoredAuthToken();
       if (token) headers.set("Authorization", `Bearer ${token}`);
-      const body = confirmation
-        ? { question: "confirm", confirmationToken: confirmation.token, localSettings }
-        : {
-            question: trimmed,
-            localSettings,
-            ...(turns.length
-              ? {
-                  history: turns.slice(-20).map((turn) => ({
-                    role: turn.kind,
-                    content: [
-                      turn.text,
-                      ...(turn.kind === "assistant" && turn.changes?.length
-                        ? [`Saved settings: ${turn.changes.map((change) => `${change.settingId} = ${displayValue(change.value)}`).join("; ")}`]
-                        : []),
-                    ].join("\n"),
-                  })),
-                }
-              : {}),
-          };
-      const response = await fetch(apiUrl(), {
+      const response = await fetch(apiPath("/assistant/ask/stream"), {
         method: "POST",
         credentials: "include",
         headers,
-        body: JSON.stringify(body),
+        body: JSON.stringify(buildPayload(confirmationToken ? "confirm" : trimmed, confirmationToken, id)),
         signal: controller.signal,
       });
       if (!response.ok) {
-        const responseBody = await response.json().catch(() => undefined) as { error?: unknown } | undefined;
-        throw new Error(
-          typeof responseBody?.error === "string"
-            ? responseBody.error
-            : `The settings assistant could not respond (${response.status}).`,
-        );
+        const body = await response.json().catch(() => undefined) as { error?: unknown } | undefined;
+        throw new Error(typeof body?.error === "string"
+          ? body.error
+          : `The settings assistant could not respond (${response.status}).`);
       }
 
       await readSse(response, async (frame) => {
-        if (typeof frame.error === "string") throw new Error(frame.error);
-        if (frame.activity && typeof frame.activity === "object") {
-          const activity = frame.activity as ProgressActivity;
-          setProgress((current) => [...current, { ...activity, id: ++nextId.current }]);
+        if (typeof frame.error === "string" && frame.error) throw new Error(frame.error);
+        if (frame.cancelled === true) {
+          cancelled = true;
+          return;
         }
-        if (frame.done === true && frame.result && typeof frame.result === "object") {
-          const result = frame.result as AssistantResult;
+        if (typeof frame.model === "string" && frame.model) setModel(frame.model);
+        if (typeof frame.delta === "string" && frame.delta) {
+          streamRef.current += frame.delta;
+          if (mountedRef.current) setStreamText(streamRef.current);
+          return;
+        }
+        if (frame.toolCallStart) return; // toolCallStart is a progress hint; activity frames carry the detail.
+        if (frame.activity && typeof frame.activity === "object") {
+          const activity = frame.activity as AssistantActivity;
+          if (isActivity(activity)) {
+            pushActivity(activity, typeof frame.activityIndex === "number" ? frame.activityIndex : undefined);
+          }
+          return;
+        }
+        if (frame.confirmation && typeof frame.confirmation === "object") {
+          const confirmation = frame.confirmation as Record<string, unknown>;
+          if (typeof confirmation.token === "string" && typeof confirmation.summary === "string") {
+            setPending({
+              token: confirmation.token,
+              summary: confirmation.summary,
+              expiresAt: typeof confirmation.expiresAt === "string" ? confirmation.expiresAt : "",
+            });
+          }
+          return;
+        }
+        if (frame.done === true) {
           finalReceived = true;
-          const updates = result.localUpdates && typeof result.localUpdates === "object"
-            ? result.localUpdates
+          const rawSettings = frame.settings && typeof frame.settings === "object"
+            ? frame.settings as Record<string, unknown>
             : {};
-          const changes = Array.isArray(result.changes) ? result.changes : [];
-          if (Object.keys(updates).length > 0) await onApplyLocalUpdates(updates);
-          if (changes.some((change) => change.settingId.startsWith("team."))) onTeamSettingsSaved();
-          setTurns((current) => [
-            ...current,
-            {
-              id: ++nextId.current,
-              kind: "assistant",
-              text: typeof result.answer === "string" ? result.answer : "Settings check complete.",
-              changes,
-            },
-          ]);
-          const confirmations = Array.isArray(result.confirmations) ? result.confirmations : [];
-          setPending(confirmations[0] ?? null);
+          const settings: StreamSettings = {
+            localUpdates: rawSettings.localUpdates && typeof rawSettings.localUpdates === "object" && !Array.isArray(rawSettings.localUpdates)
+              ? rawSettings.localUpdates as Record<string, unknown>
+              : {},
+            changes: Array.isArray(rawSettings.changes) ? rawSettings.changes.filter(isSettingsChange) : [],
+            pendingConfirmation: rawSettings.pendingConfirmation === true,
+          };
+          if (Object.keys(settings.localUpdates ?? {}).length > 0) await onApplyLocalUpdates(settings.localUpdates ?? {});
+          if (settings.changes?.some((change) => isTeamSettingsWrite(change.tool))) onTeamSettingsSaved();
+          const answer = typeof frame.answer === "string" && frame.answer
+            ? frame.answer
+            : streamRef.current || "Settings check complete.";
+          const doneActivities = Array.isArray(frame.activities) ? frame.activities.filter(isActivity) : activitiesRef.current;
+          setTurns((current) => [...current, {
+            id: ++nextId.current,
+            kind: "assistant",
+            text: answer,
+            activities: doneActivities,
+            changes: settings.changes ?? [],
+          }]);
+          streamRef.current = "";
+          activitiesRef.current = [];
+          if (mountedRef.current) {
+            setStreamText("");
+            setActivities([]);
+            setPending((current) => settings.pendingConfirmation ? current : null);
+          }
         }
       });
-      if (!finalReceived) throw new Error("The settings assistant stream ended before a result arrived.");
+      if (cancelled) {
+        if (mountedRef.current) setNotice("Stopped before an answer was returned.");
+      } else if (!finalReceived) {
+        throw new Error("The settings assistant stream ended before a result arrived.");
+      }
+      if (finalReceived) void loadConversations("keep");
     } catch (caught) {
-      if (caught instanceof DOMException && caught.name === "AbortError") return;
-      setError(caught instanceof Error ? caught.message : "The settings assistant could not complete that request.");
+      if (controller.signal.aborted) return;
+      if (mountedRef.current) {
+        setError(caught instanceof Error ? caught.message : "The settings assistant could not complete that request.");
+      }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
+  };
+
+  const stop = () => {
+    abortRef.current?.abort();
+    busyRef.current = false;
+    setBusy(false);
+    setNotice("Stopped.");
+    const id = activeIdRef.current;
+    if (id) void apiFetchJson(`/assistant/conversations/${encodeURIComponent(id)}/stop`, { method: "POST" }).catch(() => undefined);
+  };
+
+  const startNewConversation = () => {
+    abortRef.current?.abort();
+    busyRef.current = false;
+    setBusy(false);
+    activeIdRef.current = "";
+    setConversationId("");
+    setTurns([]);
+    setActivities([]);
+    activitiesRef.current = [];
+    setStreamText("");
+    streamRef.current = "";
+    setPending(null);
+    setNotice("");
+    setQueuedCount(0);
+    void loadConversations("none");
+  };
+
+  const selectConversation = (id: string) => {
+    if (!id || id === activeIdRef.current) return;
+    abortRef.current?.abort();
+    busyRef.current = false;
+    setBusy(false);
+    activeIdRef.current = id;
+    setConversationId(id);
+    setTurns([]);
+    setActivities([]);
+    activitiesRef.current = [];
+    setStreamText("");
+    streamRef.current = "";
+    setPending(null);
+    setError("");
+    setNotice("");
+    setQueuedCount(0);
+    setHistoryLoading(true);
+    void loadMessages(id).finally(() => {
+      if (mountedRef.current) setHistoryLoading(false);
+    });
   };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -286,21 +589,79 @@ export function SettingsAssistantChat({
       className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground"
       data-testid="settings-assistant-panel"
     >
-      <header className="flex items-center justify-between gap-3 border-b border-border bg-muted/35 px-4 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-primary/20 bg-primary/10 text-primary">
             <Settings2 size={17} aria-hidden="true" />
           </span>
           <div className="min-w-0">
             <h3 id="settings-assistant-title" className="text-sm font-semibold">Settings assistant</h3>
-            <p className="mt-0.5 text-xs text-muted-foreground">A private lane for personal and team preferences</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              A private lane for personal and team preferences{model ? ` · ${model}` : ""}
+            </p>
           </div>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-[10px] font-medium text-muted-foreground" data-testid="settings-assistant-scope">
-          <ShieldCheck size={12} className="text-primary" aria-hidden="true" />
-          Settings only
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-[10px] font-medium text-muted-foreground" data-testid="settings-assistant-scope">
+            <ShieldCheck size={12} className="text-primary" aria-hidden="true" />
+            Settings only
+          </span>
+          {busy && (
+            <button
+              type="button"
+              onClick={stop}
+              data-testid="button-settings-assistant-stop"
+              aria-label="Stop settings assistant"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+            >
+              <Square size={12} aria-hidden="true" /> Stop
+            </button>
+          )}
+        </div>
       </header>
+
+      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/15 px-4 py-2" data-testid="settings-assistant-toolbar">
+        <History size={13} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+        <label htmlFor="settings-assistant-history" className="sr-only">Settings conversation history</label>
+        <select
+          id="settings-assistant-history"
+          value={conversationId}
+          onChange={(event) => selectConversation(event.target.value)}
+          data-testid="settings-assistant-history-select"
+          className="h-8 min-w-0 max-w-[16rem] flex-1 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <option value="">New settings conversation</option>
+          {conversations.map((conversation) => (
+            <option key={conversation.id} value={conversation.id}>{conversationLabel(conversation.title)}</option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={startNewConversation}
+          data-testid="button-settings-assistant-new"
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border bg-background px-2 text-xs font-medium text-foreground hover:bg-muted"
+        >
+          <Plus size={12} aria-hidden="true" /> New
+        </button>
+        <label htmlFor="settings-assistant-model" className="sr-only">Settings assistant model</label>
+        <select
+          id="settings-assistant-model"
+          value={model}
+          onChange={(event) => setModel(event.target.value)}
+          data-testid="settings-assistant-model-picker"
+          className="h-8 min-w-0 max-w-[12rem] flex-1 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {model && !models.some((option) => option.id === model) && <option value={model}>{model}</option>}
+          {models.map((option) => (
+            <option key={option.id} value={option.id}>{option.name || option.id}</option>
+          ))}
+        </select>
+        {queuedCount > 0 && (
+          <span className="rounded-full border border-primary/20 bg-primary/5 px-2 py-0.5 text-[10px] font-medium text-primary" data-testid="settings-assistant-queue-count">
+            {queuedCount} queued
+          </span>
+        )}
+      </div>
 
       <div
         ref={transcriptRef}
@@ -311,7 +672,9 @@ export function SettingsAssistantChat({
         aria-relevant="additions text"
         data-testid="settings-assistant-transcript"
       >
-        {turns.length === 0 && progress.length === 0 && !busy ? (
+        {historyLoading ? (
+          <div className="mx-auto my-auto text-xs text-muted-foreground" role="status">Loading settings conversation…</div>
+        ) : turns.length === 0 && activities.length === 0 && !busy && !streamText ? (
           <div className="mx-auto my-auto w-full max-w-md py-5 text-center" data-testid="settings-assistant-empty">
             <div className="mx-auto grid h-11 w-11 place-items-center rounded-xl border border-border bg-background text-primary">
               <Settings2 size={20} aria-hidden="true" />
@@ -352,16 +715,17 @@ export function SettingsAssistantChat({
                 {turn.kind === "assistant"
                   ? renderMarkdown(turn.text)
                   : <p className="whitespace-pre-wrap break-words text-sm leading-5">{turn.text}</p>}
+                {turn.kind === "assistant" && <SettingsActivityPills activities={turn.activities ?? []} />}
                 {turn.kind === "assistant" && turn.changes && turn.changes.length > 0 && (
                   <div className="mt-3 rounded-lg border border-primary/20 bg-primary/5 p-3" data-testid="settings-assistant-saved-summary">
                     <p className="flex items-center gap-1.5 text-[11px] font-semibold text-primary">
                       <Check size={13} aria-hidden="true" /> Saved settings
                     </p>
                     <ul className="mt-2 space-y-1.5">
-                      {turn.changes.map((change) => (
-                        <li key={change.settingId} className="flex min-w-0 flex-wrap justify-between gap-x-3 text-xs" data-testid={`settings-assistant-saved-change-${change.settingId}`}>
-                          <span className="text-muted-foreground">{settingLabel(change.settingId)}</span>
-                          <span className="break-all font-medium">{displayValue(change.value)}</span>
+                      {turn.changes.map((change, index) => (
+                        <li key={`${change.tool}-${index}`} className="flex min-w-0 flex-wrap justify-between gap-x-3 text-xs" data-testid={`settings-assistant-saved-change-${index + 1}`}>
+                          <span className="text-muted-foreground">{change.detail}</span>
+                          <span className="break-all font-mono text-[10px] text-muted-foreground">{change.tool}</span>
                         </li>
                       ))}
                     </ul>
@@ -369,36 +733,21 @@ export function SettingsAssistantChat({
                 )}
               </article>
             ))}
-            {progress.map((item) => (
-              <div
-                key={item.id}
-                className="mr-auto flex w-full max-w-[92%] items-start gap-2 rounded-lg border border-border/80 bg-muted/35 px-3 py-2 text-xs text-muted-foreground"
-                role="status"
-                data-testid={`settings-assistant-progress-${item.id}`}
-              >
-                {item.status === "started" ? (
-                  <LoaderCircle size={13} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                ) : item.status === "error" ? (
-                  <CircleAlert size={13} className="shrink-0 text-destructive" aria-hidden="true" />
-                ) : (
-                  <Check size={13} className="shrink-0 text-primary" aria-hidden="true" />
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block font-medium text-foreground">{progressLabel(item)}</span>
-                  <span className="mt-0.5 block break-all font-mono text-[10px] text-muted-foreground">
-                    {item.action} · {item.settingId}
-                  </span>
-                </span>
-                <span className="shrink-0 rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-medium">
-                  {progressStateLabel(item)}
-                </span>
-              </div>
-            ))}
+            {streamText && (
+              <article className="mr-auto max-w-[92%] rounded-xl border border-border bg-background px-3.5 py-3 sm:max-w-[82%]" data-testid="settings-assistant-streaming">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-[.1em] text-muted-foreground">Settings assistant</p>
+                <div className="text-sm leading-5 text-foreground">{renderMarkdown(streamText)}</div>
+              </article>
+            )}
+            <SettingsActivityPills activities={activities} />
             {busy && (
               <div className="mr-auto flex items-center gap-2 rounded-lg bg-muted/35 px-3 py-2 text-xs text-muted-foreground" role="status" data-testid="settings-assistant-working">
                 <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 Working through your settings…
               </div>
+            )}
+            {notice && (
+              <p className="mx-auto text-center text-xs text-muted-foreground" role="status" data-testid="settings-assistant-notice">{notice}</p>
             )}
           </>
         )}
@@ -409,12 +758,15 @@ export function SettingsAssistantChat({
           <div className="flex items-start gap-2">
             <ShieldCheck size={16} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold">Approval required · {settingLabel(pending.settingId)}</p>
-              <p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{pending.summary}</p>
+              <p className="text-xs font-semibold">Approval required</p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground">{pending.summary}</p>
+              <p className="mt-1 text-[10px] text-muted-foreground" data-testid="settings-assistant-confirmation-expiry">
+                Expires {formatExpiry(pending.expiresAt)}
+              </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => void send("confirm", pending)}
+                  onClick={() => void send("confirm", pending.token)}
                   disabled={busy}
                   data-testid="button-settings-assistant-approve"
                   className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
@@ -444,8 +796,8 @@ export function SettingsAssistantChat({
             type="button"
             onClick={() => {
               setError("");
-              if (pending) void send("confirm", pending);
-              else void send(turns.filter((turn) => turn.kind === "user").at(-1)?.text ?? "Review my settings");
+              if (lastToken) void send("confirm", lastToken);
+              else void send(lastQuestion || "Review my settings");
             }}
             className="ml-auto inline-flex shrink-0 items-center gap-1 font-semibold underline underline-offset-2"
             data-testid="button-settings-assistant-retry"
@@ -467,10 +819,20 @@ export function SettingsAssistantChat({
             rows={2}
             maxLength={8000}
             placeholder="Ask about a setting or describe a change…"
-            disabled={busy}
             data-testid="input-settings-assistant-question"
-            className="max-h-32 min-h-[48px] min-w-0 flex-1 resize-y bg-transparent px-1 py-1.5 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60"
+            className="max-h-32 min-h-[48px] min-w-0 flex-1 resize-y bg-transparent px-1 py-1.5 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground"
           />
+          {busy && activeIdRef.current && (
+            <button
+              type="button"
+              onClick={() => void queuePrompt(draft)}
+              disabled={!draft.trim()}
+              data-testid="button-settings-assistant-queue"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Queue
+            </button>
+          )}
           <button
             type="submit"
             disabled={busy || !draft.trim()}

@@ -4254,6 +4254,17 @@ export type AssistantInputChatContextItem = {
 
 export interface AssistantInput {
   question: string;
+  /** Settings scope runs the same agent engine with a server-enforced settings-only tool allowlist. */
+  scope?: 'general' | 'settings';
+  /** Snapshot of the current browser's local settings, required for settings scope. */
+  settingsLocal?: {
+    [key: string]: unknown;
+  };
+  /**
+     * Signed approval token for a pending settings change. Send the question 'confirm' with it.
+     * @maxLength 16384
+     */
+  confirmationToken?: string;
   /**
      * Optional model id selected from the configured provider's live model list.
      * @maxLength 200

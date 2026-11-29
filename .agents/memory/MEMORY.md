@@ -128,3 +128,9 @@
 - [One tool per feature](assistant-one-tool-per-feature.md) — no generic workspace API tool; each capability gets its own named tool and checkbox.
 - [Embed the feature catalog](assistant-feature-catalog-embedding.md) — runtime image lacks openapi.yaml; embed it and assert spec freshness in tests.
 - [Live assistant E2E setup](live-assistant-e2e-setup.md) — rebuild/restart the API dist for live tests; disposable team + temporary site-owner for cleanup.
+- [Scripted gateway catalog workflow](scripted-gateway-catalog-workflow.md) — return values, catalogMarkdown, promise resolution, and 32 KB script limit.
+- [Interviews are legacy](interviews-legacy-prompt-framing.md) — don't default to tryouts; current areas first, legacy tools only on explicit request.
+- [Artifact open buttons](assistant-artifact-open-buttons.md) — append [[artifact:kind:id|title]] so created boards/docs open with one click.
+- [Pollinations rate-limit fallback](pollinations-rate-limit-fallback.md) — shared 429/402 falls back to keyless text; BYOK never does.
+- [Settings assistant agentic lane](settings-assistant-agentic-lane.md) — reuse the /assistant engine with a server-enforced settings tool allowlist and signed approvals.
+- [Never strip tools in a provider fallback](no-tool-stripping-fallback.md) — tool-less fallbacks silently disable every agent tool and look like dumb answers.

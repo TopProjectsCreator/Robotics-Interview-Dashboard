@@ -243,7 +243,6 @@ export const ASSISTANT_GENERATED_TOOL_GROUPS: AssistantToolGroup[] = [
     label: "Assistant governance",
     description: "Dashboard features: assistant governance.",
     tools: [
-      { name: "stream_settings_assistant", label: "Stream settings assistant", hint: "Ask the signed-in admin's settings-only assistant", write: true },
       { name: "list_owned_assistant_scheduled_tasks", label: "List owned assistant scheduled tasks", hint: "List recurring assistant tasks owned by the signed-in account", write: false },
       { name: "manage_owned_assistant_scheduled_task", label: "Manage owned assistant scheduled task", hint: "Manage one of the signed-in account's recurring assistant tasks", write: true },
       { name: "answer_assistant_question", label: "Answer assistant question", hint: "Submit answers to a pending assistant question", write: true },

@@ -27,6 +27,17 @@ test("the system prompt covers every workspace area, not just interviews", () =>
   assert.ok(prompt.includes("search_applicants"), "the prompt should point at the applicant tools");
 });
 
+test("interviews are legacy and only used on explicit request", () => {
+  const prompt = assistantSystemPrompt();
+  assert.ok(prompt.includes("LEGACY area of the dashboard"), "interviews must be marked legacy");
+  assert.ok(prompt.includes("Only use the legacy interview/applicant tools when the user explicitly asks"), "legacy tools must require an explicit request");
+  assert.ok(prompt.includes("A generic request is never an interview request"), "generic requests must not become interview requests");
+  assert.ok(prompt.includes("LEGACY AREA — Tryouts/interviews"), "the applicant workflow must be marked legacy");
+  const currentIndex = prompt.indexOf("- Parts and inventory");
+  const legacyIndex = prompt.indexOf("- Legacy area — Tryouts and interviews");
+  assert.ok(currentIndex >= 0 && legacyIndex > currentIndex, "current areas must be listed before the legacy interview area");
+});
+
 test("the system prompt says workspace data is only available through tools", () => {
   const prompt = assistantSystemPrompt();
   assert.ok(prompt.includes("No workspace data is preloaded"), "the prompt should state that no records are preloaded");

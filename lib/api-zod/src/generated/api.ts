@@ -5263,8 +5263,13 @@ export const askAssistantBodyModelMax = 200;
 
 
 
+export const askAssistantBodyConfirmationTokenMax = 16384;
+
 export const AskAssistantBody = zod.object({
   "question": zod.string(),
+  "scope": zod.enum(['general', 'settings']).optional().describe('Settings scope runs the same agent engine with a server-enforced settings-only tool allowlist.'),
+  "settingsLocal": zod.record(zod.unknown()).optional().describe('Snapshot of the current browser\'s local settings, required for settings scope.'),
+  "confirmationToken": zod.string().max(askAssistantBodyConfirmationTokenMax).optional().describe('Signed approval token for a pending settings change. Send the question \'confirm\' with it.'),
   "model": zod.string().max(askAssistantBodyModelMax).optional().describe('Optional model id selected from the configured provider\'s live model list.'),
   "thinkingLevel": zod.enum(['low', 'medium', 'high']).optional().describe('Optional model-supported reasoning effort. Omit for automatic\/default reasoning.'),
   "conversationId": zod.string().optional(),
@@ -5293,33 +5298,6 @@ export const AskAssistantResponse = zod.object({
   "output": zod.string().optional().describe('Size-limited tool result for coordinator review.')
 })).optional()
 })
-
-
-/**
- * Streams read and change progress for the active account and team. Browser-local values are supplied only for the current settings view.
- * @summary Ask the signed-in admin's settings-only assistant
- */
-export const streamSettingsAssistantBodyQuestionMax = 8000;
-
-export const streamSettingsAssistantBodyConfirmationTokenMax = 8192;
-
-export const streamSettingsAssistantBodyHistoryItemContentMax = 8000;
-
-export const streamSettingsAssistantBodyHistoryMax = 20;
-
-
-
-export const StreamSettingsAssistantBody = zod.object({
-  "question": zod.string().min(1).max(streamSettingsAssistantBodyQuestionMax),
-  "confirmationToken": zod.string().max(streamSettingsAssistantBodyConfirmationTokenMax).optional(),
-  "localSettings": zod.record(zod.string(), zod.unknown()),
-  "history": zod.array(zod.object({
-  "role": zod.enum(['user', 'assistant']),
-  "content": zod.string().max(streamSettingsAssistantBodyHistoryItemContentMax)
-})).max(streamSettingsAssistantBodyHistoryMax).optional()
-})
-
-export const StreamSettingsAssistantResponse = zod.unknown()
 
 
 /**
