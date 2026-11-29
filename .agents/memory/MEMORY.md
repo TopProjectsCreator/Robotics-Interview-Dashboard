@@ -122,6 +122,7 @@
 - [Railway cutover and prod fixes](railway-cutover-and-prod-fixes.md) — prod on Railway PG; DM/send/migration fixes deployed; push via token URL.
 - [Breached password override](breached-password-override.md) — exposed passwords need four risk dialogs + typed phrase; confirmLowExposure API flag.
 - [Primary data merged into Railway](primary-data-migrated-union.md) — union of both projects: 6,980 messages; dblink merge; snapshots kept.
+- [Local shares prod database](local-shares-prod-database.md) — point local PRIMARY_DATABASE_URL at Railway; no clone sync, writes affect prod.
 - [Assistant board feature tools](assistant-board-feature-tools.md) — six registration surfaces; includeDetails reads give the ids needed for safe subtask/comment edits.
 - [Assistant artifact tool test harness](assistant-artifact-tool-test-harness.md) — mock db/objectStorage/realtime to drive the tool runner; BoardCard dates are Date objects.
 - [Scope typecheck failures](multi-agent-typecheck-scoping.md) — check git status and error filenames before blaming your own change in a shared worktree.
