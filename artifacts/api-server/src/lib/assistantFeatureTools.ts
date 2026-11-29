@@ -59,8 +59,6 @@ const SKIP_OPERATIONS = new Set([
   "list_assistant_team_memory", "create_assistant_team_memory",
   "update_assistant_team_memory", "delete_assistant_team_memory",
 ]);
-const METHODS = new Set(["get", "post", "put", "patch", "delete"]);
-
 function specCandidates(): string[] {
   const urls = [new URL("../../../../lib/api-spec/openapi.yaml", import.meta.url), new URL("../../../lib/api-spec/openapi.yaml", import.meta.url)];
   const candidates = urls.map((url) => {
@@ -153,10 +151,10 @@ export function parseFeatureOperationsFromSpec(): FeatureOperation[] {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (/^components:\s*$/.test(line)) { inComponents = true; continue; }
-    if (inComponents && /^  schemas:\s*$/.test(line)) { inSchemas = true; continue; }
-    if (inComponents && inSchemas && /^  \S/.test(line)) break;
+    if (inComponents && /^ {2}schemas:\s*$/.test(line)) { inSchemas = true; continue; }
+    if (inComponents && inSchemas && /^ {2}\S/.test(line)) break;
     if (inSchemas) {
-      const match = /^    ([A-Za-z0-9_]+):\s*$/.exec(line);
+      const match = /^ {4}([A-Za-z0-9_]+):\s*$/.exec(line);
       if (match) schemas[match[1]] = parseSchemaDetails(lines, index, 6);
     }
   }
@@ -191,26 +189,25 @@ export function parseFeatureOperationsFromSpec(): FeatureOperation[] {
   let inParameters = false;
   let inRequestBody = false;
   let inContent = false;
-  let inJsonContent = false;
   let inInlineBody = false;
   let currentParam: Param | null = null;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    const pathMatch = /^  (\/[^ ]*):\s*$/.exec(line);
+    const pathMatch = /^ {2}(\/[^ ]*):\s*$/.exec(line);
     if (pathMatch) {
       flush();
       currentPath = pathMatch[1];
       method = "";
       op = null;
-      inParameters = inRequestBody = inContent = inJsonContent = inInlineBody = false;
+      inParameters = inRequestBody = inContent = inInlineBody = false;
       currentParam = null;
       continue;
     }
-    const methodMatch = /^    (get|post|put|patch|delete):\s*$/.exec(line);
+    const methodMatch = /^ {4}(get|post|put|patch|delete):\s*$/.exec(line);
     if (methodMatch) {
       flush();
       method = methodMatch[1];
-      inParameters = inRequestBody = inContent = inJsonContent = inInlineBody = false;
+      inParameters = inRequestBody = inContent = inInlineBody = false;
       currentParam = null;
       op = {
         name: "", method, summary: "", description: "", tag: "", params: [], body: null,
@@ -393,7 +390,7 @@ export async function runAssistantFeatureTool(
   let resolved = op.path;
   for (const param of pathParams) {
     const raw = args[param.name];
-    if (typeof raw !== "string" || !raw || /[\/\\?#&]/.test(raw) || raw.length > 200) {
+    if (typeof raw !== "string" || !raw || /[/\\?#&]/.test(raw) || raw.length > 200) {
       return fail(`${param.name} is required and must be a single id or name.`);
     }
     resolved = resolved.replace(`{${param.name}}`, encodeURIComponent(raw));

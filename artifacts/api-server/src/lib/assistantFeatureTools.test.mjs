@@ -160,7 +160,7 @@ test("settings checkboxes and activity labels cover every generated tool", () =>
   );
   const staticNames = new Set([...catalog.matchAll(/name: "([a-z0-9_]+)"/g)].map((match) => match[1]));
   const checkboxNames = new Set([...generatedCatalog.matchAll(/name: "([a-z0-9_]+)"/g)].map((match) => match[1]));
-  const activityNames = new Set([...activity.matchAll(/^  "([a-z0-9_]+)":/gm)].map((match) => match[1]));
+  const activityNames = new Set([...activity.matchAll(/^ {2}"([a-z0-9_]+)":/gm)].map((match) => match[1]));
   for (const declaration of declarations) {
     const name = declaration.function.name;
     if (staticNames.has(name)) continue;

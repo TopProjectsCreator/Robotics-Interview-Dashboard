@@ -131,17 +131,17 @@ export function ProductivityHistoryPanel({ includeShared, channelIds }: Props) {
         </div>
       </div>
 
-      {historyQuery.isLoading ? (
+      {!hasSelection ? (
+        <p role="status" data-testid="status-productivity-history-no-selection" className="rounded-lg border border-dashed border-[#cbd8d6] bg-[#f5f8f7] p-4 text-sm text-[#52666e] dark:border-[#355663] dark:bg-[#172b38] dark:text-[#c2d0d6]">
+          Select at least one conversation to view productivity history.
+        </p>
+      ) : historyQuery.isLoading ? (
         <div className="flex items-center gap-2 py-10 text-sm text-[#667b82] dark:text-[#a9bbc2]" data-testid="status-productivity-history-loading">
           <LoaderCircle size={16} className="animate-spin" /> Loading productivity history…
         </div>
       ) : historyQuery.isError ? (
         <p role="alert" data-testid="status-productivity-history-error" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
           Could not load the productivity history. Try again shortly.
-        </p>
-      ) : !hasSelection ? (
-        <p role="status" data-testid="status-productivity-history-no-selection" className="rounded-lg border border-dashed border-[#cbd8d6] bg-[#f5f8f7] p-4 text-sm text-[#52666e] dark:border-[#355663] dark:bg-[#172b38] dark:text-[#c2d0d6]">
-          Select at least one conversation to view productivity history.
         </p>
       ) : !data || data.reviewCount === 0 ? (
         <div data-testid="status-productivity-history-empty" className="rounded-xl border border-dashed border-[#cbd8d6] p-6 text-center dark:border-[#355663]">
