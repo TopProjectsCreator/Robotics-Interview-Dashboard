@@ -138,6 +138,10 @@ test("admin endpoints protect team-scoped policy and both assistant request mode
   const auth = await readFile(new URL("../middlewares/adminAuth.ts", import.meta.url), "utf8");
   assert.match(routes, /router\.get\("\/assistant\/integration-policy", requireCoordinator/);
   assert.match(routes, /router\.put\("\/assistant\/integration-policy", requireCoordinator/);
+  assert.match(routes, /router\.get\("\/assistant\/skills", requireAdmin/);
+  assert.match(routes, /router\.post\("\/assistant\/skills", requireAdmin/);
+  assert.match(routes, /router\.patch\("\/assistant\/skills\/:skillId", requireCoordinator/);
+  assert.match(routes, /router\.delete\("\/assistant\/skills\/:skillId", requireCoordinator/);
   assert.match(routes, /requestTeamId\(req\)/);
   assert.ok(auth.includes("assistant\\/(?:usage|tool-policy|integration-policy)"), "custom roles cannot bypass admin-only policy routes");
   assert.match(routes, /async function getEnabledAssistantSkills\(teamId: string\)[\s\S]*?withoutBlockedGithubSkills\(skills, integrationPolicy\)/);

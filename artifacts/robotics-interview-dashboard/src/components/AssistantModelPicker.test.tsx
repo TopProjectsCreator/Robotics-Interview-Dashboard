@@ -413,9 +413,9 @@ describe("AssistantModelPicker", () => {
     expect(screen.getByText("Only you can use these connections. Provider credentials are not shared with your team.")).toBeInTheDocument();
     expect(screen.getByTestId("assistant-onshape-setting")).toBeInTheDocument();
     expect(screen.getByTestId("assistant-custom-mcp-setting")).toBeInTheDocument();
+    expect(screen.getByTestId("assistant-skill-manager")).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Web search tool" })).not.toBeInTheDocument();
     expect(screen.queryByText("Enable all")).not.toBeInTheDocument();
-    expect(screen.queryByText("Assistant skills")).not.toBeInTheDocument();
   });
 
   it("collapses expanded team skills and still applies a tool selection", async () => {

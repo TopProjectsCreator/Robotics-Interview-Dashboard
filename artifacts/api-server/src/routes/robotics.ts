@@ -12346,7 +12346,7 @@ router.delete("/assistant/memory/:memoryId", requireAssistantTeamMemoryCoordinat
   res.status(204).send();
 });
 
-router.get("/assistant/skills", requireCoordinator, async (req, res): Promise<void> => {
+router.get("/assistant/skills", requireAdmin, async (req, res): Promise<void> => {
   const teamId = await requestTeamId(req);
   const rows = await db.select().from(assistantSkillsTable)
     .where(teamFilter(assistantSkillsTable.teamId, teamId))
@@ -12356,7 +12356,7 @@ router.get("/assistant/skills", requireCoordinator, async (req, res): Promise<vo
   }));
 });
 
-router.post("/assistant/skills", requireCoordinator, async (req, res): Promise<void> => {
+router.post("/assistant/skills", requireAdmin, async (req, res): Promise<void> => {
   const body = CreateAssistantSkillBody.safeParse(req.body);
   if (!body.success) {
     res.status(400).json({ error: body.error.message });

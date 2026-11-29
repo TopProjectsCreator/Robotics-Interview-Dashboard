@@ -916,11 +916,12 @@ export function AssistantModelPicker({
               </div>
               {customMcpError && <p className="assistant-onshape-setting-error" role="alert">{customMcpError}</p>}
             </section>
-            {canManageAssistantTools && <AssistantSkillManager
+            <AssistantSkillManager
               expanded={skillsExpanded}
               onExpandedChange={setSkillsExpanded}
               dynamicTools={dynamicTools}
-            />}
+              canManageSkills={canManageAssistantTools}
+            />
             {canManageAssistantTools && <AssistantMemoryManager teamId={teamId} />}
             </div>
           </PopoverContent>

@@ -119,13 +119,16 @@ test("MCP routes and MCP-enabled assistant paths use signed-in access, not coord
     'router.get("/assistant/custom-mcp/connection", requireAdmin',
     'router.post("/assistant/custom-mcp/connection", requireAdmin',
     'router.delete("/assistant/custom-mcp/connection", requireAdmin',
+    'router.get("/assistant/skills", requireAdmin',
+    'router.post("/assistant/skills", requireAdmin',
     'router.post("/assistant/ask", requireAdmin',
     'router.post("/assistant/ask/stream", requireAdmin',
   ]) {
     assert.ok(routes.includes(route), `expected authenticated-member route: ${route}`);
   }
+  assert.ok(routes.includes('router.patch("/assistant/skills/:skillId", requireCoordinator'));
+  assert.ok(routes.includes('router.delete("/assistant/skills/:skillId", requireCoordinator'));
   assert.ok(routes.includes('router.post("/assistant/images", requireCoordinator'));
-  assert.ok(routes.includes('router.post("/assistant/skills", requireCoordinator'));
   assert.ok(routes.includes('router.delete("/assistant/history", requireCoordinator'));
   assert.match(routes, /const mcpOnly = (?:!settingsScope && )?account\.role !== "coordinator"/);
   assert.match(routes, /const conversationOwnerId = account\.role === "coordinator" \? null : account\.id/);

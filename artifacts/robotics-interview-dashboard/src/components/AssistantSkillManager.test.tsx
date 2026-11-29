@@ -40,13 +40,13 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   return jsonResponse({ error: "Not found" }, 404);
 });
 
-function renderManager() {
+function renderManager(canManageSkills = true) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <AssistantSkillManager />
+      <AssistantSkillManager canManageSkills={canManageSkills} />
     </QueryClientProvider>,
   );
 }
@@ -134,6 +134,36 @@ describe("AssistantSkillManager", () => {
     fireEvent.click(screen.getByTestId("confirm-delete-skill-existing-skill"));
     expect(await screen.findByTestId("assistant-skill-feedback")).toHaveTextContent("Debrief removed from the team library.");
     expect(records).toHaveLength(0);
+  });
+
+  it("lets members view and create skills without moderation controls", async () => {
+    records = [{
+      id: "shared-skill",
+      name: "Build review",
+      description: "Review the team's robot build",
+      instructions: "Check the documented measurements.",
+      actions: ["get_applicant"],
+      enabled: true,
+      githubRepositoryUrl: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    }];
+    renderManager(false);
+    fireEvent.click(screen.getByTestId("toggle-assistant-skills"));
+    fireEvent.click(await screen.findByRole("button", { name: "Build review" }));
+    expect(screen.getByText("Check the documented measurements.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit Build review" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete Build review" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create skill" }));
+    fireEvent.change(screen.getByTestId("input-skill-name"), { target: { value: "Member workflow" } });
+    fireEvent.change(screen.getByTestId("input-skill-description"), { target: { value: "Use during build reviews" } });
+    fireEvent.change(screen.getByTestId("input-skill-instructions"), { target: { value: "Summarize verified details." } });
+    fireEvent.click(screen.getByTestId("skill-action-get_applicant"));
+    fireEvent.click(screen.getByRole("button", { name: "Save skill" }));
+
+    expect(await screen.findByText("Skill added to the team library.")).toBeInTheDocument();
+    expect(records.some((skill) => skill.name === "Member workflow")).toBe(true);
   });
 
   it("shows validation and server errors without losing the draft", async () => {

@@ -386,6 +386,15 @@ test("coordinator board and assistant skill operations remain persisted and team
     role: "interviewer",
     teamId: "team-a",
   };
+  const customRoleMember = {
+    id: "skill-custom-role-member",
+    displayName: "Riley",
+    normalizedName: "riley",
+    passwordHash: "configured",
+    role: "interviewer",
+    customRoleId: "custom-role-member",
+    teamId: "team-a",
+  };
   const outsiderCoordinator = {
     id: "board-direct-outsider",
     displayName: "Casey",
@@ -394,7 +403,7 @@ test("coordinator board and assistant skill operations remain persisted and team
     role: "coordinator",
     teamId: "team-a",
   };
-  const accounts = [account, otherCoordinator, interviewer, outsiderCoordinator];
+  const accounts = [account, otherCoordinator, interviewer, customRoleMember, outsiderCoordinator];
   const board = {
     id: "board-persistence-fixture",
     teamId: account.teamId,
@@ -737,6 +746,7 @@ test("coordinator board and assistant skill operations remain persisted and team
     });
     const coordinatorSession = session;
     const interviewerSession = createInterviewerSession(interviewer.id);
+    const customRoleSession = createInterviewerSession(customRoleMember.id);
     const otherCoordinatorSession = createInterviewerSession(otherCoordinator.id);
     const outsiderCoordinatorSession = createInterviewerSession(outsiderCoordinator.id);
 
@@ -820,12 +830,18 @@ test("coordinator board and assistant skill operations remain persisted and team
     assert.deepEqual(deletedBoardAssetPaths, [uploadedAsset.objectPath], "the final detach removes the private object");
 
     assert.equal((await request(undefined, "GET", "/assistant/skills")).status, 401);
-    assert.equal((await request(interviewerSession, "GET", "/assistant/skills")).status, 403);
+    assert.equal((await request(undefined, "POST", "/assistant/skills", {})).status, 401);
 
     const listA = await request(coordinatorSession, "GET", "/assistant/skills");
     const listAData = await listA.json();
     assert.deepEqual(listAData.items.map((skill) => skill.id), ["skill-a"]);
     assert.equal(listAData.items[0].githubRepositoryUrl, null, "legacy skills are returned with an empty repository field");
+    const memberList = await request(interviewerSession, "GET", "/assistant/skills");
+    assert.equal(memberList.status, 200, "ordinary members can view the team skill library");
+    assert.deepEqual((await memberList.json()).items.map((skill) => skill.id), ["skill-a"]);
+    const customRoleList = await request(customRoleSession, "GET", "/assistant/skills");
+    assert.equal(customRoleList.status, 200, "custom-role members can view the team skill library");
+    assert.deepEqual((await customRoleList.json()).items.map((skill) => skill.id), ["skill-a"]);
     const listB = await request(otherCoordinatorSession, "GET", "/assistant/skills");
     assert.deepEqual((await listB.json()).items.map((skill) => skill.id), ["skill-b"]);
     assert.equal((await request(coordinatorSession, "GET", "/assistant/skills")).status, 200);
@@ -846,6 +862,23 @@ test("coordinator board and assistant skill operations remain persisted and team
       actions: ["search_applicants"],
       enabled: true,
     };
+    const memberCreated = await request(interviewerSession, "POST", "/assistant/skills", {
+      ...skillInput,
+      name: "Member-created workflow",
+    });
+    assert.equal(memberCreated.status, 201, "ordinary members can add approved skills to their team");
+    const customRoleCreated = await request(customRoleSession, "POST", "/assistant/skills", {
+      ...skillInput,
+      name: "Custom-role workflow",
+    });
+    assert.equal(customRoleCreated.status, 201, "custom-role members can add approved skills to their team");
+    const memberVisibleSkills = (await (await request(interviewerSession, "GET", "/assistant/skills")).json()).items;
+    assert.ok(memberVisibleSkills.some((skill) => skill.name === "Member-created workflow"));
+    assert.ok(memberVisibleSkills.some((skill) => skill.name === "Custom-role workflow"));
+    assert.equal((await request(interviewerSession, "PATCH", "/assistant/skills/skill-a", { enabled: false })).status, 403,
+      "member skill creation does not grant team skill moderation");
+    assert.equal((await request(interviewerSession, "DELETE", "/assistant/skills/skill-a")).status, 403,
+      "member skill creation does not grant team skill deletion");
     const created = await request(coordinatorSession, "POST", "/assistant/skills", skillInput);
     assert.equal(created.status, 201);
     const createdSkill = await created.json();

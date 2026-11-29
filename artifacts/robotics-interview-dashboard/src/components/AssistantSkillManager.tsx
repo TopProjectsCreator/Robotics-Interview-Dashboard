@@ -41,13 +41,19 @@ type AssistantSkillManagerProps = {
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
   dynamicTools?: AssistantToolItem[];
+  canManageSkills?: boolean;
 };
 
 function messageFromError(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong. Please try again.";
 }
 
-export function AssistantSkillManager({ expanded: controlledExpanded, onExpandedChange, dynamicTools = [] }: AssistantSkillManagerProps = {}) {
+export function AssistantSkillManager({
+  expanded: controlledExpanded,
+  onExpandedChange,
+  dynamicTools = [],
+  canManageSkills = true,
+}: AssistantSkillManagerProps = {}) {
   const queryClient = useQueryClient();
   const skillsQuery = useListAssistantSkills();
   const createSkill = useCreateAssistantSkill();
@@ -285,13 +291,13 @@ export function AssistantSkillManager({ expanded: controlledExpanded, onExpanded
                         <span className={`assistant-skill-status-dot${skill.enabled ? " is-on" : ""}`} />
                         <span>{skill.name}</span>
                       </button>
-                      <div className="assistant-skill-card-actions">
+                      {canManageSkills && <div className="assistant-skill-card-actions">
                         <button type="button" onClick={() => toggleEnabled(skill)} aria-label={`${skill.enabled ? "Disable" : "Enable"} ${skill.name}`} aria-pressed={skill.enabled} disabled={updateSkill.isPending} className={`assistant-skill-enable${skill.enabled ? " is-on" : ""}`} data-testid={`toggle-skill-${skill.id}`}>
                           <span />
                         </button>
                         <button type="button" onClick={() => beginEdit(skill)} aria-label={`Edit ${skill.name}`} className="assistant-skill-icon-button" data-testid={`edit-skill-${skill.id}`}><Pencil size={13} /></button>
                         <button type="button" onClick={() => setConfirmDeleteId(isConfirmingDelete ? null : skill.id)} aria-label={`Delete ${skill.name}`} className="assistant-skill-icon-button assistant-skill-delete-button" data-testid={`delete-skill-${skill.id}`}><Trash2 size={13} /></button>
-                      </div>
+                      </div>}
                     </div>
                     <p className="assistant-skill-description">{skill.description}</p>
                     {isConfirmingDelete ? (

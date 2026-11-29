@@ -10318,7 +10318,7 @@ function ConversationAssistant({ partsMode = false }: { partsMode?: boolean }) {
   const [customMcpError, setCustomMcpError] = useState("");
   const customMcpConnectionKey = customMcpConnections.map((connection) => connection.id).join(",");
   const refreshAssistantToolCatalog = useCallback(async () => {
-    if (!canManageAssistantTools) {
+    if (!assistantSession.data?.interviewerId) {
       setDynamicAssistantTools([]);
       setDynamicAssistantToolsError("");
       return;
@@ -10390,7 +10390,7 @@ function ConversationAssistant({ partsMode = false }: { partsMode?: boolean }) {
         setDynamicAssistantToolsError("Connected MCP tools could not be loaded. Reopen settings to retry.");
       }
     }
-  }, [assistantIdentity, canManageAssistantTools]);
+  }, [assistantIdentity, assistantSession.data?.interviewerId]);
   useEffect(() => {
     void refreshAssistantToolCatalog();
   }, [refreshAssistantToolCatalog, onshapeConnected, customMcpConnectionKey]);
