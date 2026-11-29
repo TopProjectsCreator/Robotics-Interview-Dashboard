@@ -41,12 +41,14 @@ mock.module("@workspace/db", { namedExports: { pool } });
 
 const {
   getAssistantIntegrationPolicy,
+  isGithubRepositoryBlocked,
   isMcpServerBlocked,
   normalizeBlockedGithubRepositories,
   normalizeBlockedMcpServers,
   normalizeMcpServerIdentifier,
   parseAssistantIntegrationPolicyRow,
   saveAssistantIntegrationPolicy,
+  withGithubSkillBlockStatus,
   withoutBlockedGithubSkills,
 } = await import("./assistantIntegrationPolicy.ts");
 
@@ -133,6 +135,24 @@ test("a blocked repository removes the whole skill before matching or tool const
   assert.deepEqual(withoutBlockedGithubSkills([blocked], { ...policy, blockedGithubRepositories: [] }), [blocked]);
 });
 
+test("skill library status reflects team repository blocks and clears when the block is removed", () => {
+  const skills = [
+    { name: "Blocked repo", githubRepositoryUrl: "https://github.com/team/guide.git/" },
+    { name: "Allowed repo", githubRepositoryUrl: "https://github.com/team/other" },
+    { name: "No repo", githubRepositoryUrl: null },
+  ];
+  const policy = {
+    blockedMcpServers: [],
+    blockedGithubRepositories: ["https://github.com/team/guide"],
+    updatedAt: null,
+  };
+  assert.deepEqual(withGithubSkillBlockStatus(skills, policy).map((skill) => skill.blockedByIntegration), [true, false, false]);
+  assert.equal(isGithubRepositoryBlocked(policy, skills[0].githubRepositoryUrl), true);
+  const unblockedPolicy = { ...policy, blockedGithubRepositories: [] };
+  assert.deepEqual(withGithubSkillBlockStatus(skills, unblockedPolicy).map((skill) => skill.blockedByIntegration), [false, false, false]);
+  assert.deepEqual(withoutBlockedGithubSkills([skills[0]], unblockedPolicy), [skills[0]]);
+});
+
 test("admin endpoints protect team-scoped policy and both assistant request modes load filtered skills", async () => {
   const routes = await readFile(new URL("../routes/robotics.ts", import.meta.url), "utf8");
   const auth = await readFile(new URL("../middlewares/adminAuth.ts", import.meta.url), "utf8");
@@ -140,6 +160,7 @@ test("admin endpoints protect team-scoped policy and both assistant request mode
   assert.match(routes, /router\.put\("\/assistant\/integration-policy", requireCoordinator/);
   assert.match(routes, /router\.get\("\/assistant\/skills", requireAdmin/);
   assert.match(routes, /router\.post\("\/assistant\/skills", requireAdmin/);
+  assert.match(routes, /items: withGithubSkillBlockStatus\(/);
   assert.match(routes, /router\.patch\("\/assistant\/skills\/:skillId", requireCoordinator/);
   assert.match(routes, /router\.delete\("\/assistant\/skills\/:skillId", requireCoordinator/);
   assert.match(routes, /requestTeamId\(req\)/);

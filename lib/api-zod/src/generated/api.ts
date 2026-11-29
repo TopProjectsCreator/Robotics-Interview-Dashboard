@@ -5614,6 +5614,7 @@ export const ListAssistantSkillsResponse = zod.object({
   "actions": zod.array(zod.string()),
   "enabled": zod.boolean(),
   "githubRepositoryUrl": zod.string().max(listAssistantSkillsResponseItemsItemGithubRepositoryUrlMax).regex(listAssistantSkillsResponseItemsItemGithubRepositoryUrlRegExp).nullable().describe('Optional public GitHub repository URL'),
+  "blockedByIntegration": zod.boolean().optional().describe('True when a team integration block prevents the assistant from using this skill'),
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
 }))
@@ -5660,6 +5661,7 @@ export const CreateAssistantSkillResponse = zod.object({
   "actions": zod.array(zod.string()),
   "enabled": zod.boolean(),
   "githubRepositoryUrl": zod.string().max(createAssistantSkillResponseGithubRepositoryUrlMax).regex(createAssistantSkillResponseGithubRepositoryUrlRegExp).nullable().describe('Optional public GitHub repository URL'),
+  "blockedByIntegration": zod.boolean().optional().describe('True when a team integration block prevents the assistant from using this skill'),
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
 })
@@ -5709,6 +5711,7 @@ export const UpdateAssistantSkillResponse = zod.object({
   "actions": zod.array(zod.string()),
   "enabled": zod.boolean(),
   "githubRepositoryUrl": zod.string().max(updateAssistantSkillResponseGithubRepositoryUrlMax).regex(updateAssistantSkillResponseGithubRepositoryUrlRegExp).nullable().describe('Optional public GitHub repository URL'),
+  "blockedByIntegration": zod.boolean().optional().describe('True when a team integration block prevents the assistant from using this skill'),
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
 })

@@ -93,13 +93,24 @@ export function isMcpServerBlocked(policy: AssistantIntegrationPolicy, identifie
   return normalized !== null && policy.blockedMcpServers.includes(normalized);
 }
 
+export function isGithubRepositoryBlocked(policy: AssistantIntegrationPolicy, repositoryUrl: unknown): boolean {
+  const normalized = normalizePublicGitHubRepositoryUrl(repositoryUrl);
+  return normalized !== null && policy.blockedGithubRepositories.includes(normalized);
+}
+
+export function withGithubSkillBlockStatus<T extends { githubRepositoryUrl?: string | null }>(
+  skills: T[],
+  policy: AssistantIntegrationPolicy,
+): Array<T & { blockedByIntegration: boolean }> {
+  return skills.map((skill) => ({
+    ...skill,
+    blockedByIntegration: isGithubRepositoryBlocked(policy, skill.githubRepositoryUrl),
+  }));
+}
+
 export function withoutBlockedGithubSkills<T extends { githubRepositoryUrl?: string | null }>(
   skills: T[],
   policy: AssistantIntegrationPolicy,
 ): T[] {
-  const blocked = new Set(policy.blockedGithubRepositories);
-  return skills.filter((skill) => {
-    if (!skill.githubRepositoryUrl) return true;
-    return !blocked.has(normalizePublicGitHubRepositoryUrl(skill.githubRepositoryUrl) ?? "");
-  });
+  return skills.filter((skill) => !isGithubRepositoryBlocked(policy, skill.githubRepositoryUrl));
 }

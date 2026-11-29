@@ -145,12 +145,16 @@ describe("AssistantSkillManager", () => {
       actions: ["get_applicant"],
       enabled: true,
       githubRepositoryUrl: null,
+      blockedByIntegration: true,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-02T00:00:00.000Z",
     }];
     renderManager(false);
     fireEvent.click(screen.getByTestId("toggle-assistant-skills"));
     fireEvent.click(await screen.findByRole("button", { name: "Build review" }));
+    expect(await screen.findByTestId("skill-blocked-shared-skill")).toHaveTextContent(
+      "Disabled by a team admin block on the linked repository. The assistant will not use this skill until the block is removed.",
+    );
     expect(screen.getByText("Check the documented measurements.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit Build review" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete Build review" })).not.toBeInTheDocument();

@@ -4648,6 +4648,8 @@ export interface AssistantSkill {
      * @pattern ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?/?$
      */
   githubRepositoryUrl: string | null;
+  /** True when a team integration block prevents the assistant from using this skill */
+  blockedByIntegration?: boolean;
   createdAt: string;
   updatedAt: string;
 }

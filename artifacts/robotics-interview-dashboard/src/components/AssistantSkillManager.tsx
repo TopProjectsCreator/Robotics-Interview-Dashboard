@@ -284,11 +284,12 @@ export function AssistantSkillManager({
               {skills.map((skill) => {
                 const isViewing = viewingId === skill.id;
                 const isConfirmingDelete = confirmDeleteId === skill.id;
+                const isAvailableToAssistant = skill.enabled && !skill.blockedByIntegration;
                 return (
-                  <article key={skill.id} className={`assistant-skill-card${skill.enabled ? "" : " is-disabled"}`} data-testid={`assistant-skill-${skill.id}`}>
+                  <article key={skill.id} className={`assistant-skill-card${isAvailableToAssistant ? "" : " is-disabled"}`} data-testid={`assistant-skill-${skill.id}`}>
                     <div className="assistant-skill-card-top">
                       <button type="button" className="assistant-skill-name-button" onClick={() => { setViewingId(isViewing ? null : skill.id); setEditingId(null); }} aria-expanded={isViewing} data-testid={`view-skill-${skill.id}`}>
-                        <span className={`assistant-skill-status-dot${skill.enabled ? " is-on" : ""}`} />
+                        <span className={`assistant-skill-status-dot${isAvailableToAssistant ? " is-on" : ""}`} />
                         <span>{skill.name}</span>
                       </button>
                       {canManageSkills && <div className="assistant-skill-card-actions">
@@ -300,6 +301,11 @@ export function AssistantSkillManager({
                       </div>}
                     </div>
                     <p className="assistant-skill-description">{skill.description}</p>
+                    {skill.blockedByIntegration && (
+                      <p className="assistant-skill-blocked" role="status" data-testid={`skill-blocked-${skill.id}`}>
+                        Disabled by a team admin block on the linked repository. The assistant will not use this skill until the block is removed.
+                      </p>
+                    )}
                     {isConfirmingDelete ? (
                       <div className="assistant-skill-delete-confirm" role="group" aria-label={`Confirm deletion of ${skill.name}`}>
                         <span>Remove this shared skill?</span>

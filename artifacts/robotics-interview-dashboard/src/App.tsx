@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import {
-   getGetApplicantQueryKey, getGetAssistantConversationMessagesQueryKey, getGetAssistantPromptQueueQueryKey, getGetDashboardSummaryQueryKey, getGetDisplayStateQueryKey, getGetPartsDashboardQueryKey, getListPartsCatalogQueryKey, getListAssistantModelsQueryKey, getGetAssistantModelPolicyQueryKey, getGetAssistantModelPolicyHistoryQueryKey, getGetAssistantProviderConfigurationQueryKey, getGetAssistantIntegrationPolicyQueryKey,
+   getGetApplicantQueryKey, getGetAssistantConversationMessagesQueryKey, getGetAssistantPromptQueueQueryKey, getGetDashboardSummaryQueryKey, getGetDisplayStateQueryKey, getGetPartsDashboardQueryKey, getListPartsCatalogQueryKey, getListAssistantModelsQueryKey, getListAssistantSkillsQueryKey, getGetAssistantModelPolicyQueryKey, getGetAssistantModelPolicyHistoryQueryKey, getGetAssistantProviderConfigurationQueryKey, getGetAssistantIntegrationPolicyQueryKey,
     getListAssistantConversationsQueryKey, getGetAssistantConversationShareQueryKey,
     getGetRequiredTeamAssessmentsQueryKey, useGetRequiredTeamAssessments,
    getGetInterviewChatQueryKey, getGetQueueQueryKey, getGetQueueLabelsQueryKey,   getGetSessionQueryKey, getListApplicantsQueryKey, getListImportHistoryQueryKey, getGetAssistantConfigQueryKey,
@@ -10458,6 +10458,7 @@ function ConversationAssistant({ partsMode = false }: { partsMode?: boolean }) {
       onSuccess: (policy) => {
         queryClient.setQueryData([...getGetAssistantIntegrationPolicyQueryKey(), assistantTeamScope], policy);
         void queryClient.invalidateQueries({ queryKey: getGetAssistantIntegrationPolicyQueryKey() });
+        void queryClient.invalidateQueries({ queryKey: getListAssistantSkillsQueryKey() });
         void refreshAssistantToolCatalog();
       },
     },

@@ -403,6 +403,7 @@ import {
   normalizeMcpServerIdentifier,
   ON_SHAPE_MCP_SERVER_ID,
   saveAssistantIntegrationPolicy,
+  withGithubSkillBlockStatus,
   withoutBlockedGithubSkills,
 } from "../lib/assistantIntegrationPolicy";
 import {
@@ -12348,11 +12349,15 @@ router.delete("/assistant/memory/:memoryId", requireAssistantTeamMemoryCoordinat
 
 router.get("/assistant/skills", requireAdmin, async (req, res): Promise<void> => {
   const teamId = await requestTeamId(req);
+  const integrationPolicy = await getAssistantIntegrationPolicy(teamId);
   const rows = await db.select().from(assistantSkillsTable)
     .where(teamFilter(assistantSkillsTable.teamId, teamId))
     .orderBy(asc(assistantSkillsTable.name));
   res.json(ListAssistantSkillsResponse.parse({
-    items: rows.map((row) => ({ ...row, githubRepositoryUrl: row.githubRepositoryUrl ?? null })),
+    items: withGithubSkillBlockStatus(
+      rows.map((row) => ({ ...row, githubRepositoryUrl: row.githubRepositoryUrl ?? null })),
+      integrationPolicy,
+    ),
   }));
 });
 
