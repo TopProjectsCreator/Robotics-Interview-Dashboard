@@ -22,6 +22,8 @@ export interface AssistantSkill {
   githubRepositoryUrl: string | null;
   /** True when a team integration block prevents the assistant from using this skill */
   blockedByIntegration?: boolean;
+  /** True when the signed-in member created this skill or is a team administrator */
+  canEdit: boolean;
   createdAt: Date;
   updatedAt: Date;
 }

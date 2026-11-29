@@ -105,6 +105,7 @@ export const assistantSkillsTable = pgTable("assistant_skills", {
   actions: jsonb("actions").$type<string[]>().notNull().default([]),
   enabled: boolean("enabled").notNull().default(true),
   githubRepositoryUrl: text("github_repository_url"),
+  createdByAccountId: text("created_by_account_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

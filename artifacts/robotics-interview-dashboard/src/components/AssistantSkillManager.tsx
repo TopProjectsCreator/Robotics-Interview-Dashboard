@@ -41,7 +41,6 @@ type AssistantSkillManagerProps = {
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
   dynamicTools?: AssistantToolItem[];
-  canManageSkills?: boolean;
 };
 
 function messageFromError(error: unknown) {
@@ -52,7 +51,6 @@ export function AssistantSkillManager({
   expanded: controlledExpanded,
   onExpandedChange,
   dynamicTools = [],
-  canManageSkills = true,
 }: AssistantSkillManagerProps = {}) {
   const queryClient = useQueryClient();
   const skillsQuery = useListAssistantSkills();
@@ -292,7 +290,7 @@ export function AssistantSkillManager({
                         <span className={`assistant-skill-status-dot${isAvailableToAssistant ? " is-on" : ""}`} />
                         <span>{skill.name}</span>
                       </button>
-                      {canManageSkills && <div className="assistant-skill-card-actions">
+                      {skill.canEdit && <div className="assistant-skill-card-actions">
                         <button type="button" onClick={() => toggleEnabled(skill)} aria-label={`${skill.enabled ? "Disable" : "Enable"} ${skill.name}`} aria-pressed={skill.enabled} disabled={updateSkill.isPending} className={`assistant-skill-enable${skill.enabled ? " is-on" : ""}`} data-testid={`toggle-skill-${skill.id}`}>
                           <span />
                         </button>

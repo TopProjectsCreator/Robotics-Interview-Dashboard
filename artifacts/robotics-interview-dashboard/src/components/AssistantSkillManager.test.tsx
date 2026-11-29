@@ -21,7 +21,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
     if (rejectCreate) return jsonResponse({ error: "A skill with that name already exists." }, 409);
     const data = JSON.parse(String(init?.body ?? "{}")) as Omit<AssistantSkill, "id" | "createdAt" | "updatedAt">;
     const now = new Date().toISOString();
-    const created: AssistantSkill = { ...data, id: `skill-${nextId++}`, createdAt: now, updatedAt: now };
+    const created: AssistantSkill = { ...data, id: `skill-${nextId++}`, canEdit: true, createdAt: now, updatedAt: now };
     records = [...records, created];
     return jsonResponse(created, 201);
   }
@@ -40,13 +40,13 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   return jsonResponse({ error: "Not found" }, 404);
 });
 
-function renderManager(canManageSkills = true) {
+function renderManager() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <AssistantSkillManager canManageSkills={canManageSkills} />
+      <AssistantSkillManager />
     </QueryClientProvider>,
   );
 }
@@ -121,6 +121,7 @@ describe("AssistantSkillManager", () => {
       actions: ["get_applicant"],
       enabled: true,
       githubRepositoryUrl: "https://github.com/robotics-team/debrief",
+      canEdit: true,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-02T00:00:00.000Z",
     }];
@@ -146,10 +147,23 @@ describe("AssistantSkillManager", () => {
       enabled: true,
       githubRepositoryUrl: null,
       blockedByIntegration: true,
+      canEdit: false,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-02T00:00:00.000Z",
     }];
-    renderManager(false);
+    records.push({
+      id: "own-skill",
+      name: "My workflow",
+      description: "A personal team contribution",
+      instructions: "Follow the team's approved process.",
+      actions: [],
+      enabled: true,
+      githubRepositoryUrl: null,
+      canEdit: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    });
+    renderManager();
     fireEvent.click(screen.getByTestId("toggle-assistant-skills"));
     fireEvent.click(await screen.findByRole("button", { name: "Build review" }));
     expect(await screen.findByTestId("skill-blocked-shared-skill")).toHaveTextContent(
@@ -158,6 +172,8 @@ describe("AssistantSkillManager", () => {
     expect(screen.getByText("Check the documented measurements.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit Build review" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete Build review" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit My workflow" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete My workflow" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Create skill" }));
     fireEvent.change(screen.getByTestId("input-skill-name"), { target: { value: "Member workflow" } });

@@ -447,6 +447,7 @@ test("coordinator board and assistant skill operations remain persisted and team
       instructions: "Use the approved actions.",
       actions: ["search_applicants"],
       enabled: true,
+      createdByAccountId: null,
       createdAt: new Date("2026-01-01T00:00:00.000Z"),
       updatedAt: new Date("2026-01-01T00:00:00.000Z"),
     },
@@ -458,6 +459,7 @@ test("coordinator board and assistant skill operations remain persisted and team
       instructions: "Use the approved actions.",
       actions: ["get_applicant"],
       enabled: true,
+      createdByAccountId: null,
       createdAt: new Date("2026-01-01T00:00:00.000Z"),
       updatedAt: new Date("2026-01-01T00:00:00.000Z"),
     },
@@ -573,7 +575,11 @@ test("coordinator board and assistant skill operations remain persisted and team
         returning() {
           if (table === assistantSkillsTable) {
             const params = paramValues(clause);
-            const skill = skillRows.find((row) => params.includes(row.id) && params.includes(row.teamId));
+            const actorId = params.find((value) => accounts.some((candidate) => candidate.id === value));
+            const skill = skillRows.find((row) =>
+              params.includes(row.id) && params.includes(row.teamId) &&
+              (!actorId || row.createdByAccountId === actorId),
+            );
             if (!skill) return Promise.resolve([]);
             Object.assign(skill, values);
             return Promise.resolve([skill]);
@@ -643,7 +649,11 @@ test("coordinator board and assistant skill operations remain persisted and team
           }
           assert.equal(table, assistantSkillsTable);
           const params = paramValues(clause);
-          const index = skillRows.findIndex((row) => params.includes(row.id) && params.includes(row.teamId));
+          const actorId = params.find((value) => accounts.some((candidate) => candidate.id === value));
+          const index = skillRows.findIndex((row) =>
+            params.includes(row.id) && params.includes(row.teamId) &&
+            (!actorId || row.createdByAccountId === actorId),
+          );
           if (index < 0) return Promise.resolve([]);
           const [removed] = skillRows.splice(index, 1);
           return Promise.resolve([{ id: removed.id }]);
@@ -662,7 +672,7 @@ test("coordinator board and assistant skill operations remain persisted and team
       ...mockedTables,
       db,
       primaryDb: db,
-      pool: {},
+      pool: { query: async () => ({ rows: [] }) },
       primaryPool: {},
       interviewerAccountsTable,
       revokedSessionsTable,
@@ -836,9 +846,12 @@ test("coordinator board and assistant skill operations remain persisted and team
     const listAData = await listA.json();
     assert.deepEqual(listAData.items.map((skill) => skill.id), ["skill-a"]);
     assert.equal(listAData.items[0].githubRepositoryUrl, null, "legacy skills are returned with an empty repository field");
+    assert.equal(listAData.items[0].canEdit, true, "team administrators can moderate legacy skills");
     const memberList = await request(interviewerSession, "GET", "/assistant/skills");
     assert.equal(memberList.status, 200, "ordinary members can view the team skill library");
-    assert.deepEqual((await memberList.json()).items.map((skill) => skill.id), ["skill-a"]);
+    const memberListData = await memberList.json();
+    assert.deepEqual(memberListData.items.map((skill) => skill.id), ["skill-a"]);
+    assert.equal(memberListData.items[0].canEdit, false, "members cannot edit legacy skills without creator records");
     const customRoleList = await request(customRoleSession, "GET", "/assistant/skills");
     assert.equal(customRoleList.status, 200, "custom-role members can view the team skill library");
     assert.deepEqual((await customRoleList.json()).items.map((skill) => skill.id), ["skill-a"]);
@@ -865,6 +878,7 @@ test("coordinator board and assistant skill operations remain persisted and team
     const memberCreated = await request(interviewerSession, "POST", "/assistant/skills", {
       ...skillInput,
       name: "Member-created workflow",
+      createdByAccountId: customRoleMember.id,
     });
     assert.equal(memberCreated.status, 201, "ordinary members can add approved skills to their team");
     const customRoleCreated = await request(customRoleSession, "POST", "/assistant/skills", {
@@ -875,10 +889,26 @@ test("coordinator board and assistant skill operations remain persisted and team
     const memberVisibleSkills = (await (await request(interviewerSession, "GET", "/assistant/skills")).json()).items;
     assert.ok(memberVisibleSkills.some((skill) => skill.name === "Member-created workflow"));
     assert.ok(memberVisibleSkills.some((skill) => skill.name === "Custom-role workflow"));
-    assert.equal((await request(interviewerSession, "PATCH", "/assistant/skills/skill-a", { enabled: false })).status, 403,
-      "member skill creation does not grant team skill moderation");
-    assert.equal((await request(interviewerSession, "DELETE", "/assistant/skills/skill-a")).status, 403,
-      "member skill creation does not grant team skill deletion");
+    const memberSkill = memberVisibleSkills.find((skill) => skill.name === "Member-created workflow");
+    const customRoleSkill = memberVisibleSkills.find((skill) => skill.name === "Custom-role workflow");
+    assert.equal(memberSkill.canEdit, true, "authors can edit their own skills");
+    assert.equal(memberVisibleSkills.find((skill) => skill.id === "skill-a").canEdit, false);
+    assert.equal((await request(interviewerSession, "PATCH", "/assistant/skills/skill-a", { enabled: false })).status, 404,
+      "members cannot modify skills they did not create");
+    assert.equal((await request(interviewerSession, "DELETE", "/assistant/skills/skill-a")).status, 404,
+      "members cannot delete skills they did not create");
+    assert.equal((await request(customRoleSession, "PATCH", `/assistant/skills/${memberSkill.id}`, { enabled: false })).status, 404,
+      "a different member cannot edit another member's skill");
+    assert.equal((await request(customRoleSession, "DELETE", `/assistant/skills/${memberSkill.id}`)).status, 404,
+      "a different member cannot delete another member's skill");
+    const memberUpdated = await request(interviewerSession, "PATCH", `/assistant/skills/${memberSkill.id}`, { enabled: false });
+    assert.equal(memberUpdated.status, 200, "authors can update their own skills");
+    assert.equal((await memberUpdated.json()).enabled, false);
+    assert.equal((await request(customRoleSession, "PATCH", `/assistant/skills/${customRoleSkill.id}`, {
+      description: "Updated by its creator",
+    })).status, 200, "custom-role members can update skills they created");
+    assert.equal((await request(customRoleSession, "DELETE", `/assistant/skills/${customRoleSkill.id}`)).status, 204,
+      "custom-role members can remove skills they created");
     const created = await request(coordinatorSession, "POST", "/assistant/skills", skillInput);
     assert.equal(created.status, 201);
     const createdSkill = await created.json();
@@ -924,6 +954,11 @@ test("coordinator board and assistant skill operations remain persisted and team
     assert.equal(crossTeamPatch.status, 404);
     const crossTeamDelete = await request(coordinatorSession, "DELETE", "/assistant/skills/skill-b");
     assert.equal(crossTeamDelete.status, 404);
+    assert.equal((await request(coordinatorSession, "PATCH", "/assistant/skills/skill-a", {
+      description: "Updated by the team administrator",
+    })).status, 200, "team administrators can update skills created by other accounts");
+    assert.equal((await request(coordinatorSession, "DELETE", "/assistant/skills/skill-a")).status, 204,
+      "team administrators can delete any team skill");
     const updated = await request(coordinatorSession, "PATCH", `/assistant/skills/${createdSkill.id}`, { enabled: false });
     assert.equal(updated.status, 200);
     assert.equal((await updated.json()).enabled, false);

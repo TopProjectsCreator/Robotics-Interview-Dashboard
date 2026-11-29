@@ -920,7 +920,6 @@ export function AssistantModelPicker({
               expanded={skillsExpanded}
               onExpandedChange={setSkillsExpanded}
               dynamicTools={dynamicTools}
-              canManageSkills={canManageAssistantTools}
             />
             {canManageAssistantTools && <AssistantMemoryManager teamId={teamId} />}
             </div>

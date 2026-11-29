@@ -12349,13 +12349,19 @@ router.delete("/assistant/memory/:memoryId", requireAssistantTeamMemoryCoordinat
 
 router.get("/assistant/skills", requireAdmin, async (req, res): Promise<void> => {
   const teamId = await requestTeamId(req);
+  const actorId = (req as Request & { interviewerId?: string }).interviewerId;
+  const canManageAllSkills = isAdminRole((req as Request & { interviewerRole?: string }).interviewerRole);
   const integrationPolicy = await getAssistantIntegrationPolicy(teamId);
   const rows = await db.select().from(assistantSkillsTable)
     .where(teamFilter(assistantSkillsTable.teamId, teamId))
     .orderBy(asc(assistantSkillsTable.name));
   res.json(ListAssistantSkillsResponse.parse({
     items: withGithubSkillBlockStatus(
-      rows.map((row) => ({ ...row, githubRepositoryUrl: row.githubRepositoryUrl ?? null })),
+      rows.map((row) => ({
+        ...row,
+        githubRepositoryUrl: row.githubRepositoryUrl ?? null,
+        canEdit: canManageAllSkills || row.createdByAccountId === actorId,
+      })),
       integrationPolicy,
     ),
   }));
@@ -12390,10 +12396,12 @@ router.post("/assistant/skills", requireAdmin, async (req, res): Promise<void> =
       actions,
       enabled: body.data.enabled ?? true,
       githubRepositoryUrl,
+      createdByAccountId: (req as Request & { interviewerId?: string }).interviewerId!,
     }).returning();
     res.status(201).json(CreateAssistantSkillResponse.parse({
       ...row,
       githubRepositoryUrl: row.githubRepositoryUrl ?? null,
+      canEdit: true,
     }));
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
@@ -12404,7 +12412,7 @@ router.post("/assistant/skills", requireAdmin, async (req, res): Promise<void> =
   }
 });
 
-router.patch("/assistant/skills/:skillId", requireCoordinator, async (req, res): Promise<void> => {
+router.patch("/assistant/skills/:skillId", requireAdmin, async (req, res): Promise<void> => {
   const params = UpdateAssistantSkillParams.safeParse(req.params);
   const body = UpdateAssistantSkillBody.safeParse(req.body);
   if (!params.success || !body.success || Object.keys(body.data ?? {}).length === 0) {
@@ -12456,10 +12464,13 @@ router.patch("/assistant/skills/:skillId", requireCoordinator, async (req, res):
   }
   if (body.data.enabled !== undefined) patch.enabled = body.data.enabled;
   try {
+    const actorId = (req as Request & { interviewerId?: string }).interviewerId!;
+    const canManageAllSkills = isAdminRole((req as Request & { interviewerRole?: string }).interviewerRole);
     const [row] = await db.update(assistantSkillsTable).set(patch)
       .where(and(
         eq(assistantSkillsTable.id, params.data.skillId),
         teamFilter(assistantSkillsTable.teamId, await requestTeamId(req)),
+        ...(canManageAllSkills ? [] : [eq(assistantSkillsTable.createdByAccountId, actorId)]),
       )).returning();
     if (!row) {
       res.status(404).json({ error: "Assistant skill not found in this team." });
@@ -12468,6 +12479,7 @@ router.patch("/assistant/skills/:skillId", requireCoordinator, async (req, res):
     res.json(UpdateAssistantSkillResponse.parse({
       ...row,
       githubRepositoryUrl: row.githubRepositoryUrl ?? null,
+      canEdit: canManageAllSkills || row.createdByAccountId === actorId,
     }));
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
@@ -12478,16 +12490,19 @@ router.patch("/assistant/skills/:skillId", requireCoordinator, async (req, res):
   }
 });
 
-router.delete("/assistant/skills/:skillId", requireCoordinator, async (req, res): Promise<void> => {
+router.delete("/assistant/skills/:skillId", requireAdmin, async (req, res): Promise<void> => {
   const params = DeleteAssistantSkillParams.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: params.error.message });
     return;
   }
+  const actorId = (req as Request & { interviewerId?: string }).interviewerId!;
+  const canManageAllSkills = isAdminRole((req as Request & { interviewerRole?: string }).interviewerRole);
   const [deleted] = await db.delete(assistantSkillsTable)
     .where(and(
       eq(assistantSkillsTable.id, params.data.skillId),
       teamFilter(assistantSkillsTable.teamId, await requestTeamId(req)),
+      ...(canManageAllSkills ? [] : [eq(assistantSkillsTable.createdByAccountId, actorId)]),
     )).returning({ id: assistantSkillsTable.id });
   if (!deleted) {
     res.status(404).json({ error: "Assistant skill not found in this team." });

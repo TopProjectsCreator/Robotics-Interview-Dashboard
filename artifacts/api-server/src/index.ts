@@ -1228,6 +1228,7 @@ async function ensureSchema(): Promise<{ primaryReady: boolean; secondaryReady: 
        "actions" jsonb not null default '[]'::jsonb check (jsonb_typeof("actions") = 'array'),
        "enabled" boolean not null default true,
        "github_repository_url" text,
+       "created_by_account_id" text,
        "created_at" timestamptz not null default now(),
        "updated_at" timestamptz not null default now()
      )`,
@@ -1277,6 +1278,7 @@ async function ensureSchema(): Promise<{ primaryReady: boolean; secondaryReady: 
     `create index if not exists "assistant_prompt_runs_status_updated_idx" on "assistant_prompt_runs" ("status", "updated_at")`,
     `create index if not exists "assistant_builder_runs_status_updated_idx" on "assistant_builder_runs" ("status", "updated_at")`,
     `alter table "assistant_skills" add column if not exists "github_repository_url" text`,
+    `alter table "assistant_skills" add column if not exists "created_by_account_id" text`,
     `create unique index if not exists "assistant_skills_team_name_unique" on "assistant_skills" ("team_id", lower("name"))`,
     `create index if not exists "assistant_skills_team_enabled_idx" on "assistant_skills" ("team_id", "enabled")`,
     `create table if not exists "assistant_team_memories" (
