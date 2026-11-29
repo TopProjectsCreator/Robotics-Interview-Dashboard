@@ -134,3 +134,4 @@
 - [Pollinations rate-limit fallback](pollinations-rate-limit-fallback.md) — shared 429/402 falls back to keyless text; BYOK never does.
 - [Settings assistant agentic lane](settings-assistant-agentic-lane.md) — reuse the /assistant engine with a server-enforced settings tool allowlist and signed approvals.
 - [Never strip tools in a provider fallback](no-tool-stripping-fallback.md) — tool-less fallbacks silently disable every agent tool and look like dumb answers.
+- [Rebuild composite lib declarations](composite-lib-declarations-stale.md) — consumer typecheck sees stale dist/*.d.ts after generated-client edits; run `pnpm typecheck:libs` first.
