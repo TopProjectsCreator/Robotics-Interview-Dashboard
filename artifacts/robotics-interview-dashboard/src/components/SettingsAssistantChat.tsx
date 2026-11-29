@@ -205,7 +205,7 @@ export function SettingsAssistantChat({
   const [conversations, setConversations] = useState<AssistantConversation[]>([]);
   const [conversationId, setConversationId] = useState(() => readStoredConversationId(session));
   const [historyLoading, setHistoryLoading] = useState(true);
-  const [queuedCount, setQueuedCount] = useState(0);
+  const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
   const [lastQuestion, setLastQuestion] = useState("");
   const [lastToken, setLastToken] = useState("");
 
@@ -217,6 +217,7 @@ export function SettingsAssistantChat({
   const mountedRef = useRef(true);
   const activeIdRef = useRef(conversationId);
   const busyRef = useRef(false);
+  const queueRef = useRef<string[]>([]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -330,31 +331,23 @@ export function SettingsAssistantChat({
     if (mountedRef.current) setActivities([...activitiesRef.current]);
   };
 
-  const queuePrompt = async (question: string) => {
+  // Queue locally instead of POSTing to /queue: the server's queue schema does
+  // not carry `scope`/`settingsLocal`, so a queued settings prompt would run in
+  // general scope. Holding it in the browser preserves the settings allowlist.
+  const queuePrompt = (question: string) => {
     const trimmed = question.trim();
     if (!allowed || !trimmed) return;
-    if (!activeIdRef.current) {
-      setNotice("Wait for this answer to finish before queueing another question.");
-      return;
-    }
-    try {
-      await apiFetchJson(`/assistant/conversations/${encodeURIComponent(activeIdRef.current)}/queue`, {
-        method: "POST",
-        body: JSON.stringify(buildPayload(trimmed)),
-      });
-      if (!mountedRef.current) return;
-      setQueuedCount((count) => count + 1);
-      setNotice("Queued — it will run after this answer finishes.");
-      setDraft("");
-    } catch (caught) {
-      if (mountedRef.current) setError(caught instanceof Error ? caught.message : "That question could not be queued.");
-    }
+    queueRef.current.push(trimmed);
+    setQueuedPrompts([...queueRef.current]);
+    setNotice("Queued — it will run after this answer finishes.");
+    setDraft("");
   };
 
   const send = async (question: string, confirmationToken?: string) => {
     const trimmed = question.trim();
-    if (!allowed || busyRef.current) {
-      if (busyRef.current && trimmed && !confirmationToken) void queuePrompt(trimmed);
+    if (!allowed) return;
+    if (busyRef.current) {
+      if (trimmed && !confirmationToken) queuePrompt(trimmed);
       return;
     }
     if (!trimmed) return;
@@ -497,13 +490,24 @@ export function SettingsAssistantChat({
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       busyRef.current = false;
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+        if (!controller.signal.aborted && queueRef.current.length > 0) {
+          const next = queueRef.current.shift() ?? "";
+          setQueuedPrompts([...queueRef.current]);
+          queueMicrotask(() => {
+            if (mountedRef.current && !abortRef.current) void send(next);
+          });
+        }
+      }
     }
   };
 
   const stop = () => {
     abortRef.current?.abort();
     busyRef.current = false;
+    queueRef.current = [];
+    setQueuedPrompts([]);
     setBusy(false);
     setNotice("Stopped.");
     const id = activeIdRef.current;
@@ -523,12 +527,17 @@ export function SettingsAssistantChat({
     streamRef.current = "";
     setPending(null);
     setNotice("");
-    setQueuedCount(0);
+    queueRef.current = [];
+    setQueuedPrompts([]);
     void loadConversations("none");
   };
 
   const selectConversation = (id: string) => {
-    if (!id || id === activeIdRef.current) return;
+    if (!id) {
+      startNewConversation();
+      return;
+    }
+    if (id === activeIdRef.current) return;
     abortRef.current?.abort();
     busyRef.current = false;
     setBusy(false);
@@ -542,7 +551,8 @@ export function SettingsAssistantChat({
     setPending(null);
     setError("");
     setNotice("");
-    setQueuedCount(0);
+    queueRef.current = [];
+    setQueuedPrompts([]);
     setHistoryLoading(true);
     void loadMessages(id).finally(() => {
       if (mountedRef.current) setHistoryLoading(false);
@@ -656,9 +666,9 @@ export function SettingsAssistantChat({
             <option key={option.id} value={option.id}>{option.name || option.id}</option>
           ))}
         </select>
-        {queuedCount > 0 && (
+        {queuedPrompts.length > 0 && (
           <span className="rounded-full border border-primary/20 bg-primary/5 px-2 py-0.5 text-[10px] font-medium text-primary" data-testid="settings-assistant-queue-count">
-            {queuedCount} queued
+            {queuedPrompts.length} queued
           </span>
         )}
       </div>
@@ -825,7 +835,7 @@ export function SettingsAssistantChat({
           {busy && activeIdRef.current && (
             <button
               type="button"
-              onClick={() => void queuePrompt(draft)}
+              onClick={() => queuePrompt(draft)}
               disabled={!draft.trim()}
               data-testid="button-settings-assistant-queue"
               className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"

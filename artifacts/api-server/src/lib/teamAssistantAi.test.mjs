@@ -56,6 +56,10 @@ class FakeOpenAI {
   get chat() {
     return { completions: { create: async (request) => {
       pollinationCalls += 1;
+      pollinationRequests.push(request);
+      if (pollinationRejectsTools && Array.isArray(request.tools) && request.tools.length > 0) {
+        throw Object.assign(new Error("tools not supported"), { status: 422 });
+      }
       return { choices: [{ message: { content: "pollinations fallback" } }], request };
     } } };
   }
@@ -88,7 +92,7 @@ mock.module("./assistantModel", {
   },
 });
 
-const { teamAssistantAI, resetAssistantFallbackForTests } = await import("./teamAssistantAi.ts");
+const { teamAssistantAI, resetAssistantFallbackForTests, AssistantToolsUnavailableError } = await import("./teamAssistantAi.ts");
 
 test("teams without an opt-in configuration retain the server provider, while BYOK errors never fall back", async () => {
   resetAssistantFallbackForTests();
@@ -194,6 +198,8 @@ test("tool-free shared-provider rate limits still fall back to keyless Pollinati
   sharedRateLimited = true;
   sharedCalls = 0;
   pollinationCalls = 0;
+  pollinationRequests.length = 0;
+  pollinationRejectsTools = false;
   const response = await teamAssistantAI("team-fallback").chat.completions.create({
     model: "server-model",
     messages: [{ role: "user", content: "hello" }],
@@ -205,29 +211,34 @@ test("tool-free shared-provider rate limits still fall back to keyless Pollinati
   assert.equal(response.request.model, "openai-fast");
   sharedRateLimited = false;
 });
-test("tool-bearing rate limits without a tool-capable alternate fall back to Pollinations with tools", async () => {
+test("a rejected tool-bearing fallback throws AssistantToolsUnavailableError and never retries without tools", async () => {
   resetAssistantFallbackForTests();
   activeProvider = undefined;
   rateLimitedModels = new Set(["server-model"]);
   sharedCalls = 0;
   pollinationCalls = 0;
+  pollinationRequests.length = 0;
+  pollinationRejectsTools = true;
   catalogModels = [
     { id: "server-model", isFree: true, supported_parameters: ["tools"] },
     { id: "text-only", isFree: true, supported_parameters: [] },
   ];
   const tools = [{ type: "function", function: { name: "read_settings", parameters: {} } }];
-  const response = await teamAssistantAI("team-no-tool-fallback").chat.completions.create({
-    model: "server-model",
-    messages: [{ role: "user", content: "read my settings" }],
-    tools,
-    tool_choice: "auto",
-  });
-  assert.equal(response.choices[0].message.content, "pollinations fallback");
+  await assert.rejects(
+    teamAssistantAI("team-no-tool-fallback").chat.completions.create({
+      model: "server-model",
+      messages: [{ role: "user", content: "read my settings" }],
+      tools,
+      tool_choice: "auto",
+    }),
+    AssistantToolsUnavailableError,
+  );
   assert.equal(sharedCalls, 1);
-  assert.equal(pollinationCalls, 1);
-  assert.deepEqual(response.request.tools, tools, "tools must survive the fallback so the agent can still act");
-  assert.equal(response.request.tool_choice, "auto");
-  assert.equal(response.request.model, "openai-fast");
+  assert.equal(pollinationCalls, 1, "a rejected tool-bearing fallback must not be retried without tools");
+  assert.equal(pollinationRequests.length, 1);
+  assert.deepEqual(pollinationRequests[0].tools, tools);
+  assert.equal(pollinationRequests[0].tool_choice, "auto");
+  pollinationRejectsTools = false;
   rateLimitedModels = new Set();
 });
 

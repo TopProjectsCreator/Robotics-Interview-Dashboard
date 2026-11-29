@@ -343,7 +343,7 @@ describe("SettingsAssistantChat", () => {
     expect(bodyOf(askCalls()[0])).toMatchObject({ scope: "settings", model: "model-b" });
   });
 
-  it("queues a follow-up while a run is active", async () => {
+  it("queues a follow-up locally and runs it in settings scope after the active answer", async () => {
     let release: () => void = () => undefined;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -356,30 +356,39 @@ describe("SettingsAssistantChat", () => {
       },
     });
     streamQueue.push(new Response(body, { status: 200 }));
+    streamQueue.push(sseResponse([doneFrame("Queue answer.")]));
     renderPanel();
     ask("What's the current theme?");
     await screen.findByTestId("settings-assistant-working");
     fireEvent.change(screen.getByTestId("input-settings-assistant-question"), { target: { value: "Now show the inbox settings" } });
     fireEvent.click(screen.getByTestId("button-settings-assistant-queue"));
-    await waitFor(() => expect(screen.getByTestId("settings-assistant-notice")).toHaveTextContent("Queued"));
-    const queueCall = fetchCalls.find((call) => new URL(call.url, window.location.origin).pathname.endsWith("/queue"));
-    expect(queueCall).toBeDefined();
-    expect(bodyOf(queueCall)).toMatchObject({ question: "Now show the inbox settings", scope: "settings", settingsLocal: localSettings });
+    await waitFor(() => expect(screen.getByTestId("settings-assistant-queue-count")).toHaveTextContent("1 queued"));
+    expect(screen.getByTestId("settings-assistant-notice")).toHaveTextContent("Queued");
+    expect(fetchCalls.some((call) => new URL(call.url, window.location.origin).pathname.endsWith("/queue"))).toBe(false);
+
     act(() => release());
+    await waitFor(() => expect(askCalls()).toHaveLength(2));
+    expect(bodyOf(askCalls()[1])).toMatchObject({
+      question: "Now show the inbox settings",
+      scope: "settings",
+      settingsLocal: localSettings,
+    });
+    expect(await screen.findByText("Queue answer.")).toBeInTheDocument();
   });
 
   it("tolerates malformed stream frames and reports server errors accessibly", async () => {
+    streamQueue.push(new Response(null, { status: 503 }));
+    renderPanel();
+    ask("What's the current theme?");
+    expect(await screen.findByTestId("settings-assistant-error")).toHaveTextContent("503");
+
     streamQueue.push(sseResponse([
       "data: {not valid json\n\n",
       doneFrame("The theme is light.", {}, []),
     ]));
-    renderPanel();
-    ask("What's the current theme?");
-    expect(await screen.findByText("The theme is light.")).toBeInTheDocument();
-
-    streamQueue.push(new Response(null, { status: 503 }));
     fireEvent.click(screen.getByTestId("button-settings-assistant-retry"));
-    expect(await screen.findByTestId("settings-assistant-error")).toHaveTextContent("503");
+    expect(await screen.findByText("The theme is light.")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-assistant-error")).not.toBeInTheDocument();
   });
 
   it("renders replies through the Markdown renderer prop", async () => {

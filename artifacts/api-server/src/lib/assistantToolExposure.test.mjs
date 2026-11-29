@@ -49,6 +49,7 @@ mock.module("./customWorkspaceFilePatch", {
 });
 mock.module("./customWorkspacePreview", {
   namedExports: {
+    getWorkspaceVisualTools: () => ({ capture: async () => ({}) }),
     previewWorkspaceHtml: async () => ({ findings: [] }),
     WORKSPACE_VIEWPORTS: ["desktop", "tablet", "mobile"],
   },
