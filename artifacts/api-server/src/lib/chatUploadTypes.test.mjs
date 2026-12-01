@@ -99,6 +99,7 @@ async function loadStorage(t) {
   return {
     CHAT_UPLOAD_CONTENT_TYPES: module.CHAT_UPLOAD_CONTENT_TYPES,
     isAllowedChatUploadType: module.isAllowedChatUploadType,
+    chatUploadContentType: module.chatUploadContentType,
     isThreeMfUpload: module.isThreeMfUpload,
     isPlainMeshUpload: module.isPlainMeshUpload,
     isObjUpload: module.isObjUpload,
@@ -108,7 +109,7 @@ async function loadStorage(t) {
 }
 
 test("chat uploads accept 3MF under every type a browser might report", async (t) => {
-  const { CHAT_UPLOAD_CONTENT_TYPES, isAllowedChatUploadType } = await loadStorage(t);
+  const { CHAT_UPLOAD_CONTENT_TYPES, isAllowedChatUploadType, chatUploadContentType } = await loadStorage(t);
   for (const type of [
     "model/3mf",
     "application/3mf",
@@ -116,14 +117,15 @@ test("chat uploads accept 3MF under every type a browser might report", async (t
   ]) {
     assert.ok(
       CHAT_UPLOAD_CONTENT_TYPES.includes(type),
-      `${type} should be on the chat upload allow-list`,
+      `${type} should be documented as a known chat format`,
     );
     assert.equal(isAllowedChatUploadType(type), true, `${type} should be allowed`);
+    assert.equal(chatUploadContentType(type), type, `${type} should keep its MIME type`);
   }
 });
 
-test("the other CAD formats keep working alongside 3MF, OBJ, and PLY", async (t) => {
-  const { isAllowedChatUploadType, CHAT_UPLOAD_CONTENT_TYPES } = await loadStorage(t);
+test("chat uploads accept every other file type, including unknown vendor types", async (t) => {
+  const { isAllowedChatUploadType, CHAT_UPLOAD_CONTENT_TYPES, chatUploadContentType } = await loadStorage(t);
   for (const type of [
     "model/gltf-binary",
     "model/stl",
@@ -132,18 +134,36 @@ test("the other CAD formats keep working alongside 3MF, OBJ, and PLY", async (t)
     "application/ply",
     "model/step",
     "model/x-parasolid",
+    "application/octet-stream",
+    "application/x-msdownload",
+    "application/x-custom-widget",
+    "text/x-note",
   ]) {
-    assert.equal(isAllowedChatUploadType(type), true, `${type} should still be allowed`);
+    assert.equal(isAllowedChatUploadType(type), true, `${type} should be allowed`);
+    assert.equal(chatUploadContentType(type), type, `${type} should keep its MIME type`);
   }
-  // Unrelated formats must stay rejected.
-  assert.equal(isAllowedChatUploadType("application/x-msdownload"), false);
-  assert.equal(isAllowedChatUploadType("application/octet-stream"), false);
   // A duplicate entry would let a later edit drift out of sync.
   assert.equal(
     new Set(CHAT_UPLOAD_CONTENT_TYPES).size,
     CHAT_UPLOAD_CONTENT_TYPES.length,
-    "the allow-list should not repeat a type",
+    "the documented format list should not repeat a type",
   );
+});
+
+test("chat uploads normalize blank and active content types before storage", async (t) => {
+  const { chatUploadContentType } = await loadStorage(t);
+  assert.equal(chatUploadContentType(""), "application/octet-stream");
+  assert.equal(chatUploadContentType("   "), "application/octet-stream");
+  for (const type of [
+    "text/html; charset=utf-8",
+    "application/xhtml+xml",
+    "application/javascript",
+    "text/javascript",
+    "application/xml",
+    "text/xml",
+  ]) {
+    assert.equal(chatUploadContentType(type), "text/plain", `${type} must not be served as active content`);
+  }
 });
 
 test("identifies the 3MF content types so they can be signature-checked", async (t) => {

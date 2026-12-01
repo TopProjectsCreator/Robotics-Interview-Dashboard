@@ -286,6 +286,11 @@ function parseProgressiveManifest(value: unknown): {
     tiles,
   };
 }
+/**
+ * Well-known chat attachment content types. Chat accepts every file type, so
+ * this is documentation of the formats with dedicated viewers, not an upload
+ * allowlist.
+ */
 export const CHAT_UPLOAD_CONTENT_TYPES = [
   'image/*',
   'video/*',
@@ -316,9 +321,6 @@ export const CHAT_UPLOAD_CONTENT_TYPES = [
   'model/step',
   'application/step',
   'application/x-step',
-  // Archives and iCalendar files render through their dedicated viewers.
-  // Keep unknown application/* types rejected; the client assigns a precise
-  // MIME type to each supported extension before upload.
   'application/zip',
   'application/x-tar',
   'application/gzip',
@@ -331,10 +333,32 @@ export const CHAT_UPLOAD_CONTENT_TYPES = [
   'text/calendar',
   'application/ics',
 ];
-export function isAllowedChatUploadType(contentType: string): boolean {
-  return CHAT_UPLOAD_CONTENT_TYPES.some((allowed) =>
-    allowed.endsWith('/*') ? contentType.startsWith(allowed.slice(0, -1)) : contentType === allowed,
-  );
+/**
+ * Chat accepts any file type, including browser-reported vendor types and
+ * missing types. Kept as a named guard for existing callers; the upload route
+ * normalizes blank types to application/octet-stream instead of rejecting.
+ */
+export function isAllowedChatUploadType(_contentType: string): boolean {
+  return true;
+}
+// HTML, XML, and script documents can execute when a browser opens the object
+// URL directly. Store those bytes as plain text so "any file type" cannot turn
+// into a same-origin script path. Every other MIME type is preserved.
+const ACTIVE_CHAT_UPLOAD_CONTENT_TYPES = new Set([
+  'application/ecmascript',
+  'application/javascript',
+  'application/xhtml+xml',
+  'application/x-javascript',
+  'application/xml',
+  'text/ecmascript',
+  'text/html',
+  'text/javascript',
+  'text/xml',
+]);
+export function chatUploadContentType(contentType: string): string {
+  const normalized = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!normalized) return 'application/octet-stream';
+  return ACTIVE_CHAT_UPLOAD_CONTENT_TYPES.has(normalized) ? 'text/plain' : normalized;
 }
 function isValidGlb(data: Buffer): boolean {
   return data.length >= 20 &&
@@ -486,7 +510,7 @@ router.post('/storage/uploads/chunk-complete', requireAdmin, async (req: Request
   }
   const manifest = {
     fileName: fileName.trim().slice(0, 255),
-    contentType: contentType.trim().slice(0, 100) || 'application/octet-stream',
+    contentType: chatUploadContentType(contentType ?? '').slice(0, 100),
     sizeBytes: Number(sizeBytes) || 0,
     totalParts: Number(totalParts),
     partSizeBytes: Number(partSizeBytes) || 0,
@@ -539,18 +563,14 @@ router.post(
   // reading once the limit is passed, so an oversized request is refused
   // while it streams instead of after 100 MB has been buffered in this
   // process. Anything larger belongs on the chunked path.
-  express.raw({ type: CHAT_UPLOAD_CONTENT_TYPES, limit: CHUNKED_UPLOAD_THRESHOLD_BYTES + 1024 * 1024 }),
+  express.raw({ type: () => true, limit: CHUNKED_UPLOAD_THRESHOLD_BYTES + 1024 * 1024 }),
   requireAdmin,
   async (req: Request, res: Response) => {
     try {
       const data = req.body as Buffer | undefined;
-      const contentType = req.get('content-type')?.split(';')[0]?.trim() ?? '';
+      const contentType = chatUploadContentType(req.get('content-type') ?? '');
       if (!data || !Buffer.isBuffer(data) || data.length === 0) {
         res.status(400).json({ error: 'No attachment data received' });
-        return;
-      }
-      if (!isAllowedChatUploadType(contentType)) {
-        res.status(400).json({ error: 'This file type is not supported' });
         return;
       }
       if (contentType === 'model/gltf-binary' && !isValidGlb(data)) {
@@ -1555,6 +1575,7 @@ router.get('/storage/objects/*path', requireAdmin, async (req: Request, res: Res
       }
       res.status(200);
       res.setHeader('Content-Type', manifest.contentType || 'application/octet-stream');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       if (manifest.sizeBytes) res.setHeader('Content-Length', String(manifest.sizeBytes));
       res.setHeader('Cache-Control', 'private, max-age=3600');
       res.setHeader('Content-Disposition', `inline; filename="${manifest.fileName.replace(/"/g, '')}"`);
@@ -1585,6 +1606,7 @@ router.get('/storage/objects/*path', requireAdmin, async (req: Request, res: Res
     const { data, contentType } = await objectStorageService.downloadObject(objectPath);
     res.status(200);
     res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Length', String(data.byteLength));
     res.send(data);
   } catch (error) {

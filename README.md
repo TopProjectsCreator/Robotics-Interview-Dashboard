@@ -45,7 +45,7 @@ Built by Team 23442 (the Wolverines) — Ishaan Bansal. Free for FTC teams: one 
 - Shared team channel, 1:1 DMs, and invite-only channels created by admins with case-insensitive per-team unique names, emoji icons, and member invites; admins see all channels while membership stays honest; deletion removes messages, reactions, reads, poll data, and productivity snapshots.
 - Deep links `?peer=` / `?channel=` select conversations, are validated after roster load, and fall back to the team channel when a channel is revoked.
 - Markdown with headings, lists, blockquotes, horizontal rules, fenced/inline code, sanitized SVG (20 KB cap, no scripts/styles/links), `<details>`, and tables with CSV (comma and semicolon) and Excel downloads.
-- 4,000-character cap, three attachments, HEIC → JPEG, drag-and-drop onto the composer, clipboard image/video paste with generated names, and per-file “Preparing/Uploading N%” status.
+- 4,000-character cap, three attachments of any file type, HEIC → JPEG, drag-and-drop onto the composer, clipboard image/video and file-only paste with generated names, and per-file “Preparing/Uploading N%” status.
 - Formatting toolbar (bold/italic/code) that wraps the selection and restores the caret; Enter submits, Shift+Enter adds a newline, Escape closes pickers, and arrows/Enter/Tab navigate slash, channel, and mention suggestions with on-screen-keyboard-aware scrolling.
 - Drafts persist per (account, conversation) in localStorage and restore on switch; large files use 40 MB chunks with progress, large Parasolid uploads use a 10-minute signed URL, and failed uploads are cleaned up.
 - Voice messages recorded as Opus WebM and separate continuous/interim Web Speech dictation appended to the draft.
