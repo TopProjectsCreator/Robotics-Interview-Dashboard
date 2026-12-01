@@ -6211,62 +6211,9 @@ function reportDiag(message: string, context: string) {
   } catch { /* diagnostics must never break the app */ }
 }
 const CHAT_MAX_FILE_BYTES = 100 * 1024 * 1024;
-const CHAT_FILE_ACCEPT = [
-  "image/*",
-  "video/*",
-  "audio/*",
-  "model/gltf-binary",
-  "model/stl",
-  "model/x-parasolid",
-  "application/pdf",
-  "application/msword",
-  "application/rtf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-powerpoint",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/vnd.oasis.opendocument.text",
-  "application/json",
-  "application/vnd.oasis.opendocument.spreadsheet",
-  "application/vnd.oasis.opendocument.presentation",
-  "text/csv",
-  "text/tab-separated-values",
-  "text/plain",
-  ".heic",
-  ".heif",
-  ".tif",
-  ".tiff",
-  ".mkv",
-  ".avi",
-  ".flac",
-  ".doc",
-  ".docx",
-  ".odt",
-  ".ods",
-  ".odp",
-  ".xls",
-  ".xlsx",
-  ".ppt",
-  ".pptx",
-  ".json",
-  ".csv",
-  ".tsv",
-  ".ics",
-  ".ifb",
-  ".step",
-  ".stp",
-  ".iges",
-  ".igs",
-  ".brep",
-  ".brp",
-  ".zip",
-  ".tar",
-  ".gz",
-  ".tgz",
-  ".7z",
-  ".rar",
-].join(",");
+// Chat accepts every file type. The extension map below only supplies a useful
+// MIME type when the browser reports none; anything still unknown is uploaded
+// as application/octet-stream.
 const CHAT_EXTENSION_TYPES: Record<string, string> = {
   aac: "audio/aac",
   avi: "video/x-msvideo",
@@ -6347,32 +6294,17 @@ function normalizeChatFileType(type: string): string {
 function chatFileType(file: File): string {
   const declared = normalizeChatFileType(file.type);
   if (declared.startsWith("image/") || declared.startsWith("video/") || declared.startsWith("audio/")) return declared;
-  if ([
-    "application/pdf",
-    "application/msword",
-    "application/rtf",
-    "application/vnd.ms-excel",
-    "application/vnd.ms-powerpoint",
-    "application/vnd.oasis.opendocument.presentation",
-    "application/vnd.oasis.opendocument.spreadsheet",
-    "application/vnd.oasis.opendocument.text",
-    "application/json",
-    "application/ld+json",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "text/csv",
-    "text/plain",
-    "text/tab-separated-values",
-  ].includes(declared)) return declared;
   const extension = file.name.split(".").pop()?.toLowerCase();
-  if (CHAT_EXTENSION_TYPES[extension ?? ""]) return CHAT_EXTENSION_TYPES[extension ?? ""];
-  return "";
+  if (extension && CHAT_EXTENSION_TYPES[extension]) return CHAT_EXTENSION_TYPES[extension];
+  // Preserve a real browser-provided type, including vendor types we do not
+  // know, so arbitrary files upload with the most accurate MIME metadata.
+  if (declared) return declared;
+  return "application/octet-stream";
 }
 function nameClipboardChatFile(file: File, index: number): File {
   if (file.name.trim()) return file;
   const type = normalizeChatFileType(file.type);
-  const kind = type.startsWith("video/") ? "video" : "image";
+  const kind = type.startsWith("video/") ? "video" : type.startsWith("image/") ? "image" : "file";
   const extensionByType: Record<string, string> = {
     "image/avif": "avif",
     "image/bmp": "bmp",
@@ -6387,7 +6319,7 @@ function nameClipboardChatFile(file: File, index: number): File {
     "video/x-matroska": "mkv",
     "video/x-msvideo": "avi",
   };
-  const extension = extensionByType[type] ?? kind;
+  const extension = extensionByType[type] ?? (kind === "file" ? "bin" : kind);
   return new File([file], `clipboard-${kind}-${index + 1}.${extension}`, {
     type: file.type,
     lastModified: file.lastModified,
@@ -7688,7 +7620,6 @@ function InterviewChatPanel({ applicantIds, tall = false, demoMode = false }: { 
       const next: { id: string; file: File; previewUrl: string; name: string; size: number; type: string; kind: ChatFileKind; inlineImage: boolean }[] = [];
       for (const file of picked) {
         const type = chatFileType(file);
-        if (!type) { setChatImageError(`"${file.name}" is not a supported attachment.`); return; }
         // No hard file-size cap: anything above the 40 MB part size goes
         // through the chunked upload path (40 MB parts), so large CAD models,
         // archives, or videos work like any other attachment.
@@ -7751,22 +7682,16 @@ function InterviewChatPanel({ applicantIds, tall = false, demoMode = false }: { 
     if (!pastedFiles.length) return;
 
     const namedFiles = pastedFiles.map(nameClipboardChatFile);
-    const mediaFiles = namedFiles.filter(file => {
+    const hasMedia = namedFiles.some(file => {
       const type = chatFileType(file);
       return type.startsWith("image/") || type.startsWith("video/");
     });
-    if (mediaFiles.length) {
+    // Media always attaches. Other file-only pastes attach too, while a paste
+    // that also carries text keeps the ordinary text-paste behavior so images
+    // copied from a web page do not unexpectedly replace the draft.
+    if (hasMedia || !clipboard.getData("text/plain")) {
       event.preventDefault();
-      attachChatFiles(mediaFiles);
-      return;
-    }
-
-    // Leave normal text paste alone. A file-only paste of another format
-    // should explain how to attach it instead of silently changing the draft.
-    if (!clipboard.getData("text/plain")) {
-      event.preventDefault();
-      const name = pastedFiles[0].name.trim() || "Clipboard file";
-      setChatImageError(`"${name}" isn't a supported pasted media file. Paste an image or video, or use Attach files.`);
+      attachChatFiles(namedFiles);
     }
   };
   const removeChatFile = (id: string) => {    setFileStatus(current => {
@@ -9215,7 +9140,7 @@ function InterviewChatPanel({ applicantIds, tall = false, demoMode = false }: { 
                {filteredChannelMentions.length === 0 && <p className="px-3 py-4 text-center text-xs text-[#7c8c91]">{channelMentions.length === 0 ? "No channels you can access yet." : "No matching channels."}</p>}
             </div>
          </div>}
-          {composerMenuOpen && <div className="absolute bottom-[calc(100%+10px)] left-0 z-30 max-h-[min(60dvh,320px)] w-64 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-card p-1.5 text-card-foreground shadow-xl" data-testid="composer-menu"><button type="button" onClick={() => { setComposerMenuOpen(false); chatFileInputRef.current?.click(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-foreground transition hover:bg-muted" data-testid="button-upload-files"><Upload size={16} className="text-primary" /><span><span className="block">Upload files</span><span className="block text-[11px] font-normal text-muted-foreground">Images, documents, 3D models, or audio</span></span></button><button type="button" onClick={() => { setComposerMenuOpen(false); setCreateMenuOpen(true); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-foreground transition hover:bg-muted" data-testid="button-open-create-menu"><Plus size={16} className="text-primary" /><span><span className="block">Create</span><span className="block text-[11px] font-normal text-muted-foreground">Choose a shared workspace item</span></span></button></div>}
+          {composerMenuOpen && <div className="absolute bottom-[calc(100%+10px)] left-0 z-30 max-h-[min(60dvh,320px)] w-64 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-card p-1.5 text-card-foreground shadow-xl" data-testid="composer-menu"><button type="button" onClick={() => { setComposerMenuOpen(false); chatFileInputRef.current?.click(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-foreground transition hover:bg-muted" data-testid="button-upload-files"><Upload size={16} className="text-primary" /><span><span className="block">Upload files</span><span className="block text-[11px] font-normal text-muted-foreground">Any file type — images, documents, 3D models, archives</span></span></button><button type="button" onClick={() => { setComposerMenuOpen(false); setCreateMenuOpen(true); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-foreground transition hover:bg-muted" data-testid="button-open-create-menu"><Plus size={16} className="text-primary" /><span><span className="block">Create</span><span className="block text-[11px] font-normal text-muted-foreground">Choose a shared workspace item</span></span></button></div>}
             {createMenuOpen && <div className="absolute bottom-[calc(100%+10px)] left-0 z-30 max-h-[min(60dvh,340px)] w-72 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-card p-2 text-card-foreground shadow-xl" data-testid="create-type-menu"><div className="flex items-center justify-between px-2 pb-1.5 pt-1"><p className="text-xs font-bold text-card-foreground">What would you like to create?</p><button type="button" onClick={() => setCreateMenuOpen(false)} aria-label="Close create menu" data-testid="button-close-create-menu" className="flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted"><X size={15} /></button></div><button type="button" onClick={() => void createSharedDocument()} disabled={createWhiteboard.isPending || sendChat.isPending || createSpreadsheetMutation.isPending || createCalendarMutation.isPending} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50" data-testid="button-create-document"><FileText size={17} className="text-primary" /><span><span className="block">Document</span><span className="block text-[11px] font-normal text-muted-foreground">Collaborative notes and plans</span></span></button><button type="button" onClick={() => openWhiteboard()} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-foreground transition hover:bg-muted" data-testid="button-create-whiteboard"><FilePenLine size={17} className="text-primary" /><span><span className="block">Whiteboard</span><span className="block text-[11px] font-normal text-muted-foreground">Sketch ideas together</span></span></button><button type="button" onClick={() => void createSharedBoard()} disabled={createBoardMutation.isPending || sendChat.isPending || createSpreadsheetMutation.isPending || createCalendarMutation.isPending} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50" data-testid="button-create-board"><ClipboardList size={17} className="text-primary" /><span><span className="block">Board</span><span className="block text-[11px] font-normal text-muted-foreground">Track tasks, handoffs, and dates</span></span></button><button type="button" onClick={() => void createSharedSpreadsheet()} disabled={createSpreadsheetMutation.isPending || sendChat.isPending || createCalendarMutation.isPending} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50" data-testid="button-create-spreadsheet"><FileSpreadsheet size={17} className="text-primary" /><span><span className="block">Spreadsheet</span><span className="block text-[11px] font-normal text-muted-foreground">A shared worksheet for tryout notes</span></span></button><button type="button" onClick={() => void createSharedCalendar()} disabled={createCalendarMutation.isPending || sendChat.isPending} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50" data-testid="button-create-calendar"><CalendarDays size={17} className="text-primary" /><span><span className="block">Calendar</span><span className="block text-[11px] font-normal text-muted-foreground">Team schedule, events, and feeds</span></span></button></div>}
          {emojiOpen && <InterviewerChatEmojiPicker
            dark={theme === "dark"}
@@ -9313,7 +9238,7 @@ function InterviewChatPanel({ applicantIds, tall = false, demoMode = false }: { 
           <span className="min-w-0 flex-1 truncate text-xs text-[#385762]"><strong>{scheduledForConversation.length} scheduled</strong> · next {formatScheduledAt(scheduledForConversation[0].scheduledAt)} ({formatScheduleCountdown(scheduledForConversation[0].scheduledAt, clock)})</span>
          <span className="shrink-0 text-[11px] font-semibold text-[#16869a]">View</span>
        </button>}
-        <input ref={chatFileInputRef} type="file" accept={`${CHAT_FILE_ACCEPT},.glb,.stl,.obj,.ply,.3mf,.step,.stp,.iges,.igs,.brep,.brp,.x_t,.x_b`} multiple className="sr-only" data-testid="input-chat-image" onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; if (files.length) void attachChatFiles(files); }} />
+        <input ref={chatFileInputRef} type="file" multiple className="sr-only" data-testid="input-chat-image" onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; if (files.length) void attachChatFiles(files); }} />
        {chatImageError && <p className="text-xs text-[#ad4b43]" data-testid="chat-image-error">{chatImageError}</p>}
         {failedAiReply && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm text-destructive" role="alert" data-testid="ai-reply-retry">
           <div className="min-w-0 flex-1">

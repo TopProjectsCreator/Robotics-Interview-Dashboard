@@ -231,7 +231,7 @@ describe("chat attachment round trip", () => {
     expect(document.querySelector(".chat-message-card video[controls]")).toBeInTheDocument();
   });
 
-  it("keeps normal text paste intact, rejects unsupported files, and allows large chunked attachments", async () => {
+  it("keeps normal text paste intact, attaches any file type, and allows large chunked attachments", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const rawUrl = input instanceof Request ? input.url : String(input);
       const url = new URL(rawUrl, window.location.origin);
@@ -253,6 +253,7 @@ describe("chat attachment round trip", () => {
       </QueryClientProvider>,
     );
 
+    expect(screen.getByTestId("input-chat-image")).not.toHaveAttribute("accept");
     const input = screen.getByTestId("input-interviewer-chat");
     const textPaste = fireEvent.paste(input, {
       clipboardData: clipboardWithFiles([], "Keep this draft text."),
@@ -262,11 +263,12 @@ describe("chat attachment round trip", () => {
     fireEvent.change(input, { target: { value: "Keep this draft text." } });
     expect(input).toHaveValue("Keep this draft text.");
 
-    const unsupported = new File(["archive"], "archive.zip", { type: "application/zip" });
-    expect(fireEvent.paste(input, { clipboardData: clipboardWithFiles([unsupported]) })).toBe(false);
-    expect(await screen.findByTestId("chat-image-error")).toHaveTextContent("archive.zip");
-    expect(screen.getByTestId("chat-image-error")).toHaveTextContent("Paste an image or video");
+    const archive = new File(["archive"], "archive.zip", { type: "application/zip" });
+    expect(fireEvent.paste(input, { clipboardData: clipboardWithFiles([archive]) })).toBe(false);
+    expect(await screen.findByText("archive.zip")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-image-error")).not.toBeInTheDocument();
     expect(input).toHaveValue("Keep this draft text.");
+    fireEvent.click(screen.getByRole("button", { name: "Remove archive.zip" }));
 
     const oversized = new File(["small fixture"], "too-large.png", { type: "image/png" });
     Object.defineProperty(oversized, "size", { value: 100 * 1024 * 1024 + 1 });
@@ -287,7 +289,7 @@ describe("chat attachment round trip", () => {
     expect(screen.queryByText("one.png")).not.toBeInTheDocument();
   });
 
-  it("validates dropped files, allows large chunked attachments, and keeps normal chat usable afterward", async () => {
+  it("accepts any dropped file type, allows large chunked attachments, and keeps normal chat usable afterward", async () => {
     const savedMessages: StoredMessage[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const rawUrl = input instanceof Request ? input.url : String(input);
@@ -348,10 +350,11 @@ describe("chat attachment round trip", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove archive.zip" }));
     expect(screen.queryByText("archive.zip")).not.toBeInTheDocument();
 
-    const unsupported = new File(["unknown"], "malware.exe", { type: "application/x-msdownload" });
-    expect(fireEvent.drop(dropzone, { dataTransfer: fileDragDataTransfer([unsupported]) })).toBe(false);
-    expect(await screen.findByTestId("chat-image-error")).toHaveTextContent("malware.exe");
-    expect(screen.getByTestId("chat-image-error")).toHaveTextContent("not a supported attachment");
+    const arbitrary = new File(["unknown"], "malware.exe", { type: "application/x-msdownload" });
+    expect(fireEvent.drop(dropzone, { dataTransfer: fileDragDataTransfer([arbitrary]) })).toBe(false);
+    expect(await screen.findByText("malware.exe")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-image-error")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove malware.exe" }));
 
     const oversized = new File(["fixture"], "too-large.png", { type: "image/png" });
     Object.defineProperty(oversized, "size", { value: 100 * 1024 * 1024 + 1 });
