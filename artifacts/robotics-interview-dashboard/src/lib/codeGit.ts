@@ -27,7 +27,12 @@ export function fsFor(scope: string): LightningFS {
   return created;
 }
 
-export const DEFAULT_CORS_PROXY = "https://cors.isomorphic-git.org";
+// No CORS proxy is used by default. Browser git cloning then talks directly to the
+// git host, and no third-party proxy domain is contacted or shipped in the bundle
+// (network-filtered environments such as school filters block known proxies; see
+// issue #27). Teams that need a CORS proxy can still set one per project — the
+// `corsProxy` option always wins over this default.
+export const DEFAULT_CORS_PROXY = "";
 
 function pfs(fs: LightningFS) {
   return (fs as unknown as { promises: Record<string, (...args: any[]) => Promise<unknown>> }).promises;

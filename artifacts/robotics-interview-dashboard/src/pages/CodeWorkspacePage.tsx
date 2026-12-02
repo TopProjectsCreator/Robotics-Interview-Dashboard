@@ -1211,8 +1211,8 @@ export function CodeWorkspacePage({ demoMode = false }: { demoMode?: boolean } =
                     </label>
                   </div>
                   <label className="block">
-                    <span className="mb-1 block text-[#9d9d9d]">CORS proxy</span>
-                    <Input value={corsProxy} onChange={(event) => setCorsProxy(event.target.value)} data-testid="code-git-proxy" className="h-8 border-white/10 bg-[#1e1e1e] text-white" />
+                    <span className="mb-1 block text-[#9d9d9d]">CORS proxy (optional)</span>
+                    <Input value={corsProxy} onChange={(event) => setCorsProxy(event.target.value)} placeholder="https://your-cors-proxy.example" data-testid="code-git-proxy" className="h-8 border-white/10 bg-[#1e1e1e] text-white placeholder:text-[#6a6a6a]" />
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     <Button type="button" size="sm" variant="outline" disabled={gitBusy} onClick={gitClone} data-testid="code-git-clone" className="border-white/15 bg-transparent text-white hover:bg-white/10">
