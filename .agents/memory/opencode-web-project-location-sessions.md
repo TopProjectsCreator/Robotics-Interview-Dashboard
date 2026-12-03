@@ -1,0 +1,10 @@
+---
+name: OpenCode web sessions need the right project selected
+description: Web UI sessions are per-project; server default location may be the parent dir with no sessions — open the correct project folder.
+---
+
+OpenCode web sessions are scoped to a **project** (a directory). The web app renders **Projects** empty and queries `GET /api/session?...directory=<location.directory>`; it defaults `/api/location` to the **server's working directory**, which for the managed service here is `/home/runner`, NOT `/home/runner/workspace`. `/api/session?directory=/home/runner` → `{"data":[]}`; `/api/session?directory=/home/runner/workspace` → sessions (project id `03aed3aaa62fec159d458a4ffbad2ea57c151afa`). `/api/project` lists all known projects; the app keeps `projects`/`lastProjectID`/`usedProjectIDs` client-side in `localStorage["opencode.global.dat:server"]`. "Nothing fails" + "no sessions" usually means the **wrong/empty project is selected**, not an auth or tunnel bug. Raw `/api/session` with no `directory` may return cross-project sessions even when app default shows none.
+
+**Why:** `opencode session list` runs in your cwd project, but the served web app defaults to the server cwd; a tunneled shared service may not match your session's project. Project selection in my headless test renders only after choosing the folder.
+
+**How to apply:** Verify at API level `opencode api get "/api/session?directory=/home/runner/workspace"`. In the app use **Add project** (or project.select / Cmd+Shift+O), type `/home/runner/workspace`, **press Enter**, then **Select folder**; verify app calls `/api/location?location[directory]=/home/runner/workspace`, `/api/project`, `/api/session?directory=/home/runner/workspace`→200, then `/api/session/<id>`→200. In my Puppeteer test, pressing Enter after typing the path (before Select folder) was required to navigate into the folder; clicking Select folder alone picked the currently shown directory. To make it default server-wide, restart the service with cwd = your project (but restarting a shared/already-running service is risky).
