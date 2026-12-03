@@ -57,7 +57,6 @@ import {
   type JavaProblem,
 } from "@/lib/codeWorkspace";
 import {
-  DEFAULT_CORS_PROXY,
   cloneEndpoint,
   gitCommitAll,
   gitLog,
@@ -321,7 +320,7 @@ export function CodeWorkspacePage({ demoMode = false }: { demoMode?: boolean } =
   // Git pane.
   const [remoteUrl, setRemoteUrl] = useState("");
   const [branch, setBranch] = useState("main");
-  const [corsProxy, setCorsProxy] = useState(DEFAULT_CORS_PROXY);
+  const [bridgeUrl, setBridgeUrl] = useState("");
   const [gitToken, setGitToken] = useState("");
   const [commitMessage, setCommitMessage] = useState("");
   const [gitBusy, setGitBusy] = useState(false);
@@ -385,7 +384,7 @@ export function CodeWorkspacePage({ demoMode = false }: { demoMode?: boolean } =
     const git = (project.gitConfig ?? {}) as Record<string, unknown>;
     if (typeof git.remoteUrl === "string") setRemoteUrl(git.remoteUrl);
     if (typeof git.branch === "string" && git.branch) setBranch(git.branch);
-    if (typeof git.corsProxy === "string" && git.corsProxy) setCorsProxy(git.corsProxy);
+    if (typeof git.bridgeUrl === "string" && git.bridgeUrl) setBridgeUrl(git.bridgeUrl);
     if (typeof git.hubUrl === "string" && git.hubUrl) setHubUrl(git.hubUrl);
     else {
       try {
@@ -627,7 +626,7 @@ export function CodeWorkspacePage({ demoMode = false }: { demoMode?: boolean } =
     } catch {
       // Token storage is best-effort; the token never leaves the browser otherwise.
     }
-    await updateCodeProject(project.id, { gitConfig: { remoteUrl, branch, corsProxy, hubUrl } as unknown as Record<string, never> });
+    await updateCodeProject(project.id, { gitConfig: { remoteUrl, branch, bridgeUrl, hubUrl } as unknown as Record<string, never> });
     await queryClient.invalidateQueries({ queryKey: getListCodeProjectsQueryKey() });
   };
 
@@ -654,7 +653,7 @@ export function CodeWorkspacePage({ demoMode = false }: { demoMode?: boolean } =
         scope: gitScope,
         url: remoteUrl.trim(),
         ref: branch.trim() || "main",
-        corsProxy: corsProxy.trim() || DEFAULT_CORS_PROXY,
+        bridgeUrl: bridgeUrl.trim() || undefined,
         token: gitToken.trim() || undefined,
         onProgress: (phase, loaded, total) =>
           setGitProgress(`Cloning ${phase} ${loaded}${total ? `/${total}` : ""}…`),
@@ -696,7 +695,7 @@ export function CodeWorkspacePage({ demoMode = false }: { demoMode?: boolean } =
         url: remoteUrl.trim(),
         ref: branch.trim() || "main",
         token: gitToken.trim() || undefined,
-        corsProxy: corsProxy.trim() || DEFAULT_CORS_PROXY,
+        bridgeUrl: bridgeUrl.trim() || undefined,
       });
       setCommitMessage("");
       await gitRefresh();
@@ -710,7 +709,7 @@ export function CodeWorkspacePage({ demoMode = false }: { demoMode?: boolean } =
         scope: gitScope,
         ref: branch.trim() || "main",
         token: gitToken.trim() || undefined,
-        corsProxy: corsProxy.trim() || DEFAULT_CORS_PROXY,
+        bridgeUrl: bridgeUrl.trim() || undefined,
         authorName: displayName,
       });
       const tree = await readWorkingTree(gitScope);
@@ -1211,8 +1210,8 @@ export function CodeWorkspacePage({ demoMode = false }: { demoMode?: boolean } =
                     </label>
                   </div>
                   <label className="block">
-                    <span className="mb-1 block text-[#9d9d9d]">CORS proxy</span>
-                    <Input value={corsProxy} onChange={(event) => setCorsProxy(event.target.value)} data-testid="code-git-proxy" className="h-8 border-white/10 bg-[#1e1e1e] text-white" />
+                    <span className="mb-1 block text-[#9d9d9d]">Bridge URL</span>
+                    <Input value={bridgeUrl} onChange={(event) => setBridgeUrl(event.target.value)} data-testid="code-git-bridge" className="h-8 border-white/10 bg-[#1e1e1e] text-white" />
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     <Button type="button" size="sm" variant="outline" disabled={gitBusy} onClick={gitClone} data-testid="code-git-clone" className="border-white/15 bg-transparent text-white hover:bg-white/10">

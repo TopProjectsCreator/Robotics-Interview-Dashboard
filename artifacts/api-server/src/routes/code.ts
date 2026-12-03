@@ -38,12 +38,31 @@ async function displayName(req: Request): Promise<string | null> {
   }
 }
 
+// Keep only supported settings. Silently carry forward a custom value stored
+// under the old field name, but drop the retired shared relay so legacy
+// projects never keep contacting it.
+function normalizeGitConfig(raw: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  if (typeof raw.remoteUrl === "string") cleaned.remoteUrl = raw.remoteUrl.trim().slice(0, 500);
+  if (typeof raw.branch === "string") cleaned.branch = raw.branch.trim().slice(0, 120) || "main";
+  if (typeof raw.hubUrl === "string") cleaned.hubUrl = raw.hubUrl.trim().slice(0, 500);
+  if (typeof raw.bridgeUrl === "string") cleaned.bridgeUrl = raw.bridgeUrl.trim().slice(0, 500);
+  if (typeof cleaned.bridgeUrl !== "string") {
+    const legacy = raw["corsProxy"];
+    if (typeof legacy === "string") {
+      const value = legacy.trim().slice(0, 500);
+      if (value && !value.includes("isomorphic-git.org")) cleaned.bridgeUrl = value;
+    }
+  }
+  return cleaned;
+}
+
 function mapProject(row: Record<string, unknown>) {
   return {
     id: String(row.id),
     name: String(row.name),
     sdkVersion: String(row.sdkVersion ?? "v12.0"),
-    gitConfig: (row.gitConfig ?? {}) as Record<string, unknown>,
+    gitConfig: normalizeGitConfig((row.gitConfig ?? {}) as Record<string, unknown>),
     fileCount: Number(row.fileCount ?? 0),
     createdAt: new Date(String(row.createdAt)).toISOString(),
     updatedAt: new Date(String(row.updatedAt)).toISOString(),
@@ -146,11 +165,7 @@ router.patch("/code/projects/:projectId", codeAccess, async (req, res): Promise<
       res.status(400).json({ error: "The git settings are invalid." });
       return;
     }
-    const git = body.gitConfig as Record<string, unknown>;
-    const cleaned: Record<string, unknown> = {};
-    if (typeof git.remoteUrl === "string") cleaned.remoteUrl = git.remoteUrl.trim().slice(0, 500);
-    if (typeof git.branch === "string") cleaned.branch = git.branch.trim().slice(0, 120) || "main";
-    if (typeof git.corsProxy === "string") cleaned.corsProxy = git.corsProxy.trim().slice(0, 500);
+    const cleaned = normalizeGitConfig(body.gitConfig as Record<string, unknown>);
     values.push(JSON.stringify(cleaned));
     patch.push(`"git_config" = $${values.length}::jsonb`);
   }

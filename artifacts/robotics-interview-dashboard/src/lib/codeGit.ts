@@ -27,7 +27,26 @@ export function fsFor(scope: string): LightningFS {
   return created;
 }
 
-export const DEFAULT_CORS_PROXY = "https://cors.isomorphic-git.org";
+type BridgeRequest = Parameters<typeof http.request>[0];
+type BridgeResponse = Awaited<ReturnType<typeof http.request>>;
+
+// Route git traffic through an optional user-supplied bridge. With no bridge,
+// isomorphic-git speaks directly to the repository host.
+function bridgeHttp(bridgeUrl?: string) {
+  const trimmed = bridgeUrl?.trim();
+  if (!trimmed) return http;
+  return {
+    ...http,
+    request: async (request: BridgeRequest): Promise<BridgeResponse> => {
+      const { url, ...rest } = request;
+      const target = trimmed.endsWith("?")
+        ? `${trimmed}${url}`
+        : `${trimmed}/${url.replace(/^https?:\/\//, "")}`;
+      const response = await http.request({ ...rest, url: target });
+      return { ...response, url };
+    },
+  };
+}
 
 function pfs(fs: LightningFS) {
   return (fs as unknown as { promises: Record<string, (...args: any[]) => Promise<unknown>> }).promises;
@@ -99,7 +118,7 @@ export async function cloneEndpoint(options: {
   scope: string;
   url: string;
   ref?: string;
-  corsProxy?: string;
+  bridgeUrl?: string;
   token?: string;
   depth?: number;
   onProgress?: (phase: string, loaded: number, total?: number) => void;
@@ -111,13 +130,12 @@ export async function cloneEndpoint(options: {
   const onAuth = () => (options.token ? { username: options.token } : undefined);
   await git.clone({
     fs: fs as never,
-    http,
+    http: bridgeHttp(options.bridgeUrl),
     dir,
     url: options.url,
     ref: options.ref || undefined,
     singleBranch: true,
     depth: options.depth ?? 50,
-    corsProxy: options.corsProxy || DEFAULT_CORS_PROXY,
     onAuth,
     onProgress: options.onProgress
       ? (event) => options.onProgress?.(event.phase, event.loaded, event.total)
@@ -235,18 +253,17 @@ export async function gitPush(options: {
   url?: string;
   ref?: string;
   token?: string;
-  corsProxy?: string;
+  bridgeUrl?: string;
 }): Promise<void> {
   const fs = fsFor(options.scope);
   const branch = options.ref ?? (await git.currentBranch({ fs: fs as never, dir: "/repo" })) ?? "main";
   await git.push({
     fs: fs as never,
-    http,
+    http: bridgeHttp(options.bridgeUrl),
     dir: "/repo",
     remote: "origin",
     ref: branch,
     url: options.url,
-    corsProxy: options.corsProxy || DEFAULT_CORS_PROXY,
     onAuth: () => (options.token ? { username: options.token } : undefined),
   });
 }
@@ -255,18 +272,17 @@ export async function gitPull(options: {
   scope: string;
   ref?: string;
   token?: string;
-  corsProxy?: string;
+  bridgeUrl?: string;
   authorName?: string;
 }): Promise<void> {
   const fs = fsFor(options.scope);
   const branch = options.ref ?? (await git.currentBranch({ fs: fs as never, dir: "/repo" })) ?? "main";
   await git.pull({
     fs: fs as never,
-    http,
+    http: bridgeHttp(options.bridgeUrl),
     dir: "/repo",
     ref: branch,
     singleBranch: true,
-    corsProxy: options.corsProxy || DEFAULT_CORS_PROXY,
     author: { name: options.authorName ?? "Teammate" },
     onAuth: () => (options.token ? { username: options.token } : undefined),
   });

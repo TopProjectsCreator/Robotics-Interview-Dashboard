@@ -122,6 +122,7 @@ describe("code workspace", () => {
     renderPage(project);
     fireEvent.click(screen.getByTestId("code-side-git"));
     expect(screen.getByTestId("code-git-url")).toBeInTheDocument();
+    expect(screen.getByTestId("code-git-bridge")).toBeInTheDocument();
     expect(screen.getByTestId("code-git-clone")).toBeInTheDocument();
     expect(screen.getByTestId("code-git-commit-push")).toBeInTheDocument();
   });
